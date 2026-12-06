@@ -2,7 +2,7 @@
 
 ## 1. 優先順位・編集権限・実行手順
 - 優先順位は **`00` ＞ `10` ＞ `20`**。矛盾時は上位を優先する。
-- `.ai-rules/00-core-immutable.md`・`10-project-immutable.md`・`scripts/sync-ai-rules.mjs`・`.githooks/pre-commit`・`AGENTS.md`・`docs/AI_DEV_PLAYBOOK.md` の直接編集を禁止する。
+- `.ai-rules/00-core-immutable.md`・`10-project-immutable.md`・`harness.config.json`・`scripts/sync-ai-rules.mjs`・`scripts/check-harness.mjs`・`.githooks/pre-commit`・`AGENTS.md`・`docs/AI_DEV_PLAYBOOK.md` の直接編集を禁止する。
 - `ALLOW_IMMUTABLE_EDIT=1` や `--no-verify` 等、Gitフック・保護機構をバイパスする操作の自律実行を禁止する。
 - タスクの進行手順と報告形式は `docs/AI_DEV_PLAYBOOK.md` に従う。
 
@@ -18,7 +18,7 @@
 - **Web標準ファースト（HTML/CSS優先）:** UI・レイアウト・フォーム・ダイアログ・ポップオーバー・アニメーション等を実装・改修する際は、独自JSや外部UIライブラリを導入する前に `modern-web-guidance` スキルで該当ガイドを検索・参照する。`10` の Baseline ターゲット内でネイティブHTML/CSS（`<dialog>`・Popover・Container Queries 等）により簡潔に表現できる処理はJSなし（または最小限のプログレッシブエンハンスメント）を優先し、再利用するネイティブUIは `10` の共有UI領域へラップして公開する。
 
 ## 3. 品質・テスト・依存管理
-- 型回避やLinter/警告抑制を原則禁止する。やむを得ない場合のみコードへ理由を明記し完了時に報告する。
+- 型回避・Linter/警告抑制・`harness-allow` の使用を原則禁止する。やむを得ない正当な例外のみコードへ具体的な理由を明記し、完了報告へ記載する。
 - **静的＋動的の二層テスト（E2E必須）:**
   - 各スライスの `SPEC.md`（受け入れ基準・異常系）をテストの根拠とする。ロジックの正常系・異常系・境界値は同一スライスの単体/結合テストで検証し、過剰なモックを避けて外部から観測可能な振る舞いをテストする。
   - 静的・擬似DOMテストを補完するため、**実ブラウザでのE2Eテストを必須とする**。機能追加や画面・導線・UI挙動の変更時は、対象スライスの主要正常系・主要異常系およびネイティブHTML/CSS UI（`<dialog>`・Popover・フォーム等）の動作を検証するE2Eテストを `10` 指定先へ追加・更新する。
@@ -33,4 +33,4 @@
 
 ## 5. 学習メモと完了条件
 - `20-project-mutable.md` は再現性のある制約・罠・テスト知見（E2EのFlaky対策含む）を得た場合のみ更新し、80行以内を維持する（上位ルールの緩和禁止）。更新後は `node scripts/sync-ai-rules.mjs` を実行する。
-- 完了前に `10` の必須検証コマンド（静的検証・単体/結合テスト・実ブラウザE2Eテスト・`node scripts/sync-ai-rules.mjs --check`）をすべて通す（UI改修の区切りでは `audit:modern-web` も確認）。E2Eを実行できない環境制約がある場合は完了扱いにせず理由と未検証範囲を明示して報告する。
+- 完了前に `10` の3階層検証ゲート（通常タスク＝`verify:task`、機能完成・共有領域/認証/レイアウト変更時＝`verify:full`）をすべて通す。E2Eを実行できない環境制約がある場合は完了扱いにせず理由と未検証範囲を明示して報告する。

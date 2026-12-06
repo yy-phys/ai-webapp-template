@@ -1,0 +1,38 @@
+{
+  "_initRequired": true,
+  "srcDir": "{{SRC_DIR}}",
+  "aliasPrefix": "{{ALIAS_PREFIX}}",
+  "sourceExtensions": [".ts", ".tsx", ".js", ".jsx"],
+  "boundary": {
+    "sliceDir": "{{SLICE_DIR}}",
+    "publicApiFile": "{{PUBLIC_API_FILE}}",
+    "sharedDir": "{{SHARED_DIR}}",
+    "sharedUiDir": "{{SHARED_UI_DIR}}",
+    "sharedDomainDir": "{{SHARED_DOMAIN_DIR}}",
+    "appDir": "{{APP_DIR}}",
+    "forbiddenTargets": ["_archive"]
+  },
+  "sdd": {
+    "productSpecPath": "docs/PRODUCT_SPEC.md",
+    "specFileName": "SPEC.md",
+    "maxSpecLines": 50,
+    "unitTestRegex": "\\.(test|spec)\\.(ts|tsx|js|jsx)$",
+    "e2eTestRegex": "\\.e2e\\.(ts|tsx|js|jsx)$",
+    "requireUnitTest": true,
+    "requireE2eTest": true
+  },
+  "uiCatalog": {
+    "enabled": true,
+    "dir": "{{SHARED_UI_DIR}}",
+    "catalogFile": "{{SHARED_UI_CATALOG_PATH}}",
+    "ignoreRegex": "(index\\.|\\.(test|spec|e2e|stories)\\.|\\.d\\.ts$)"
+  },
+  "e2eHygiene": {
+    "dirs": ["{{SLICE_DIR}}", "{{CROSS_E2E_DIR}}"],
+    "fileRegex": "\\.e2e\\.(ts|tsx|js|jsx)$"
+  },
+  "deps": {
+    "manifest": "package.json",
+    "allowPrerelease": []
+  }
+}

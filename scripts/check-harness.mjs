@@ -1,0 +1,595 @@
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const CONFIG_PATH = path.join(ROOT, "harness.config.json");
+
+const args = process.argv.slice(2);
+const runAll = args.includes("--all");
+const onlyArg = args.find((a) => a.startsWith("--only="));
+const selectedStages = onlyArg
+  ? onlyArg
+      .slice("--only=".length)
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+  : null;
+
+const VALID_STAGES = ["rules", "deps", "boundary", "sdd", "ui-catalog", "e2e-hygiene"];
+
+if (selectedStages) {
+  const unknown = selectedStages.filter((s) => !VALID_STAGES.includes(s));
+  if (unknown.length > 0) {
+    console.error(`[check-harness] Unknown stage(s): ${unknown.join(", ")}`);
+    console.error(`[FIX] Valid stages: ${VALID_STAGES.join(", ")}`);
+    process.exit(1);
+  }
+}
+
+const IGNORED_DIRS = new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  ".next",
+  ".nuxt",
+  ".svelte-kit",
+  ".astro",
+  "build",
+  "out",
+  "coverage",
+  "test-results",
+  "playwright-report",
+]);
+
+/** @param {string} p */
+const toPosix = (p) => p.split(path.sep).join("/");
+
+/** @param {string | null | undefined} rel */
+const isConfigured = (rel) =>
+  typeof rel === "string" && rel.length > 0 && rel !== "該当なし" && !/\{\{[A-Z0-9_]+\}\}/.test(rel);
+
+/** @param {string} dir @param {RegExp} fileRegex */
+function collectFiles(dir, fileRegex) {
+  if (!fs.existsSync(dir)) return [];
+  /** @type {string[]} */
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (IGNORED_DIRS.has(entry.name)) {
+      continue;
+    }
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...collectFiles(full, fileRegex));
+    } else if (fileRegex.test(entry.name)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+/**
+ * Strip block comments preserving line count, and strip line comments outside URLs.
+ * @param {string} source
+ */
+function stripCommentsPreserveLines(source) {
+  const normalized = source.replace(/\r\n/g, "\n");
+  const withoutBlock = normalized.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  return withoutBlock
+    .split("\n")
+    .map((line) => line.replace(/(^|[^:])\/\/.*$/, "$1"))
+    .join("\n");
+}
+
+/**
+ * Check `// harness-allow: <reason>` on any of the given 0-based line indices or their immediately preceding line.
+ * Returns { allowed: boolean, invalidReason: boolean }
+ * @param {string[]} rawLines
+ * @param {number[]} lineIndices 0-based
+ */
+function checkAllowDirective(rawLines, lineIndices) {
+  const candidateIndices = new Set();
+  for (const idx of lineIndices) {
+    candidateIndices.add(idx);
+    if (idx > 0) candidateIndices.add(idx - 1);
+  }
+  let sawInvalid = false;
+  for (const idx of candidateIndices) {
+    const line = rawLines[idx] ?? "";
+    const match = line.match(/\/\/\s*harness-allow(?::(.*))?$/);
+    if (match) {
+      const reason = (match[1] ?? "").trim();
+      if (reason.length >= 5) {
+        return { allowed: true, invalidReason: false };
+      }
+      sawInvalid = true;
+    }
+  }
+  return { allowed: false, invalidReason: sawInvalid };
+}
+
+/** @param {string} text @param {number} index */
+function lineIndexAt(text, index) {
+  let line = 0;
+  for (let i = 0; i < index; i++) {
+    if (text.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
+function loadConfig() {
+  if (!fs.existsSync(CONFIG_PATH)) {
+    return {
+      ok: false,
+      violations: [
+        {
+          msg: "harness.config.json が存在しません",
+          fix: "テンプレートから harness.config.json を配置し、ブートストラップ手順で確定値を記入してください",
+        },
+      ],
+    };
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+    return { ok: true, config: parsed };
+  } catch (err) {
+    return {
+      ok: false,
+      violations: [
+        {
+          msg: `harness.config.json のJSON構文エラー: ${err instanceof Error ? err.message : String(err)}`,
+          fix: "harness.config.json の構文を修正してください",
+        },
+      ],
+    };
+  }
+}
+
+// --- Stage 1: rules ---
+function checkRules() {
+  try {
+    execFileSync(process.execPath, [path.join(ROOT, "scripts/sync-ai-rules.mjs"), "--check"], {
+      stdio: "pipe",
+      encoding: "utf8",
+    });
+    return { violations: [] };
+  } catch (err) {
+    const stderr = (err && typeof err === "object" && "stderr" in err ? String(err.stderr) : "").trim();
+    return {
+      violations: [
+        {
+          msg: stderr || "sync-ai-rules.mjs --check が失敗しました",
+          fix: "未初期化マーカーやプレースホルダを解消し `node scripts/sync-ai-rules.mjs` を実行してください",
+        },
+      ],
+    };
+  }
+}
+
+// --- Stage 2: deps ---
+function checkDeps(config) {
+  const manifestRel = config.deps?.manifest ?? "package.json";
+  const manifestPath = path.join(ROOT, manifestRel);
+  if (!fs.existsSync(manifestPath)) {
+    return { violations: [], skipped: `${manifestRel} 未作成のためスキップ` };
+  }
+  let pkg;
+  try {
+    pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  } catch (err) {
+    return {
+      violations: [
+        {
+          msg: `${manifestRel} のJSON構文エラー: ${err instanceof Error ? err.message : String(err)}`,
+          fix: `${manifestRel} のJSON構文を修正してください`,
+        },
+      ],
+    };
+  }
+  const allow = new Set(config.deps?.allowPrerelease ?? []);
+  const violations = [];
+  const prereleaseRe = /-(alpha|beta|rc|canary|next|dev|preview|experimental)\b/i;
+
+  for (const field of ["dependencies", "devDependencies"]) {
+    const deps = pkg[field] ?? {};
+    for (const [name, version] of Object.entries(deps)) {
+      if (allow.has(name)) continue;
+      if (typeof version === "string" && prereleaseRe.test(version)) {
+        violations.push({
+          msg: `${manifestRel} (${field}): "${name}": "${version}" はプレリリース版です`,
+          fix: `互換性のある安定版へ変更してください（固定例外なら 10-project-immutable.md と harness.config.json の deps.allowPrerelease へ事前承認のうえ記載）`,
+        });
+      }
+    }
+  }
+  return { violations };
+}
+
+// --- Stage 3: boundary ---
+function checkBoundary(config) {
+  if (!isConfigured(config.srcDir)) {
+    return { violations: [], skipped: "srcDir 未設定のためスキップ" };
+  }
+  const srcAbs = path.join(ROOT, config.srcDir);
+  if (!fs.existsSync(srcAbs)) {
+    return { violations: [], skipped: `${config.srcDir} 未作成のためスキップ` };
+  }
+
+  const exts = config.sourceExtensions ?? [".ts", ".tsx", ".js", ".jsx"];
+  const extRegex = new RegExp(`(${exts.map((e) => e.replace(".", "\\.")).join("|")})$`);
+  const b = config.boundary ?? {};
+  const slicePrefix = isConfigured(b.sliceDir) ? `${b.sliceDir.replace(/\/$/, "")}/` : null;
+  const sharedPrefix = isConfigured(b.sharedDir) ? `${b.sharedDir.replace(/\/$/, "")}/` : null;
+  const sharedUiPrefix = isConfigured(b.sharedUiDir) ? `${b.sharedUiDir.replace(/\/$/, "")}/` : null;
+  const sharedDomainPrefix = isConfigured(b.sharedDomainDir) ? `${b.sharedDomainDir.replace(/\/$/, "")}/` : null;
+  const appPrefix = isConfigured(b.appDir) ? `${b.appDir.replace(/\/$/, "")}/` : null;
+  const publicApiBase = (b.publicApiFile ?? "index").replace(extRegex, "");
+  const aliasPrefix = isConfigured(config.aliasPrefix) ? config.aliasPrefix : null;
+  const forbiddenTargets = b.forbiddenTargets ?? [];
+
+  const stripExt = (p) => p.replace(extRegex, "").replace(/\/$/, "");
+
+  const resolveLocal = (fromAbs, specifier) => {
+    if (aliasPrefix && specifier.startsWith(aliasPrefix)) {
+      const rest = specifier.slice(aliasPrefix.length);
+      return stripExt(path.posix.normalize(`${config.srcDir.replace(/\/$/, "")}/${rest}`));
+    }
+    if (specifier.startsWith(".")) {
+      const resolved = path.resolve(path.dirname(fromAbs), specifier);
+      return stripExt(toPosix(path.relative(ROOT, resolved)));
+    }
+    return null;
+  };
+
+  const getSliceName = (relPath) => {
+    if (!slicePrefix || !relPath.startsWith(slicePrefix)) return null;
+    const rest = relPath.slice(slicePrefix.length);
+    const seg = rest.split("/")[0];
+    return seg || null;
+  };
+
+  const isSlicePublicApi = (target, sliceName) => {
+    const base = `${slicePrefix}${sliceName}`;
+    return target === base || target === `${base}/${publicApiBase}`;
+  };
+
+  const matchesForbiddenTarget = (target, ng) => {
+    const normalizedNg = ng.replace(/\/$/, "");
+    if (!normalizedNg) return false;
+    if (normalizedNg.includes("/")) {
+      return target === normalizedNg || target.startsWith(`${normalizedNg}/`);
+    }
+    return (
+      target === normalizedNg ||
+      target.startsWith(`${normalizedNg}/`) ||
+      target.includes(`/${normalizedNg}/`) ||
+      target.endsWith(`/${normalizedNg}`)
+    );
+  };
+
+  const importRe =
+    /\bimport\s+["']([^"']+)["']|\b(?:import|export)\s+(?:type\s+)?(?:[\w$*, \t]+|\{[\w$*,\s]*\})+\s+from\s+["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g;
+
+  const violations = [];
+
+  for (const fileAbs of collectFiles(srcAbs, extRegex)) {
+    const relFile = toPosix(path.relative(ROOT, fileAbs));
+    const raw = fs.readFileSync(fileAbs, "utf8").replace(/\r\n/g, "\n");
+    const rawLines = raw.split("\n");
+    const stripped = stripCommentsPreserveLines(raw);
+
+    const fromSlice = getSliceName(relFile);
+    const isShared = sharedPrefix ? relFile.startsWith(sharedPrefix) : false;
+    const isSharedUi = sharedUiPrefix ? relFile.startsWith(sharedUiPrefix) : false;
+
+    importRe.lastIndex = 0;
+    let m;
+    while ((m = importRe.exec(stripped)) !== null) {
+      const specifier = m[1] || m[2] || m[3];
+      if (!specifier) continue;
+      const target = resolveLocal(fileAbs, specifier);
+      if (!target) continue;
+
+      let problem = null;
+      let fix = null;
+
+      for (const ng of forbiddenTargets) {
+        if (matchesForbiddenTarget(target, ng)) {
+          problem = `禁止領域 '${ng}' を参照しています (${specifier})`;
+          fix = `参照を削除し、現行の共有領域または対象スライス内の実装へ置き換えてください`;
+          break;
+        }
+      }
+
+      if (!problem && isShared) {
+        const dependsOnSlice = slicePrefix && target.startsWith(slicePrefix);
+        const dependsOnApp = appPrefix && target.startsWith(appPrefix);
+        if (dependsOnSlice || dependsOnApp) {
+          problem = `共有領域 (${b.sharedDir}) はスライス/アプリ層へ依存できません (${specifier})`;
+          fix = `依存方向を逆転させるか、共通型・インターフェースを共有領域へ移動してください`;
+        }
+      }
+
+      if (!problem && isSharedUi && sharedDomainPrefix && target.startsWith(sharedDomainPrefix)) {
+        problem = `共有UI (${b.sharedUiDir}) は共有ドメイン (${b.sharedDomainDir}) へ直接依存できません (${specifier})`;
+        fix = `UIプリミティブは純粋なProps受け取りに留め、ドメイン値の変換は呼び出し側スライスで行ってください`;
+      }
+
+      const toSlice = getSliceName(target);
+      if (!problem && toSlice && fromSlice !== toSlice) {
+        if (!isSlicePublicApi(target, toSlice)) {
+          problem = `別スライス '${toSlice}' の内部実装 (${specifier}) を直接参照しています`;
+          fix = `'${slicePrefix}${toSlice}/${b.publicApiFile}'（Public API）経由で参照するか、共通ロジックを共有領域へ移すか、軽微な重複を許容してください`;
+        }
+      }
+
+      if (problem) {
+        const startLine = lineIndexAt(stripped, m.index);
+        const endLine = lineIndexAt(stripped, m.index + m[0].length - 1);
+        const directive = checkAllowDirective(rawLines, [startLine, endLine]);
+        if (directive.invalidReason) {
+          violations.push({
+            msg: `${relFile}:${startLine + 1}: harness-allow の理由が不足しています`,
+            fix: `\`// harness-allow: <5文字以上の具体的な理由>\` を明記してください`,
+          });
+        } else if (!directive.allowed) {
+          violations.push({ msg: `${relFile}:${startLine + 1}: ${problem}`, fix });
+        }
+      }
+    }
+  }
+
+  return { violations };
+}
+
+// --- Stage 4: sdd ---
+function checkSdd(config) {
+  const sliceDirRel = config.boundary?.sliceDir;
+  if (!isConfigured(sliceDirRel)) {
+    return { violations: [], skipped: "sliceDir 未設定のためスキップ" };
+  }
+  const sliceAbs = path.join(ROOT, sliceDirRel);
+  if (!fs.existsSync(sliceAbs)) {
+    return { violations: [], skipped: `${sliceDirRel} 未作成のためスキップ` };
+  }
+
+  const sdd = config.sdd ?? {};
+  const specName = sdd.specFileName ?? "SPEC.md";
+  const maxLines = sdd.maxSpecLines ?? 50;
+  const unitRe = new RegExp(sdd.unitTestRegex ?? "\\.(test|spec)\\.(ts|tsx|js|jsx)$");
+  const e2eRe = new RegExp(sdd.e2eTestRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
+  const productSpecPath = path.join(ROOT, sdd.productSpecPath ?? "docs/PRODUCT_SPEC.md");
+  const productSpecRaw = fs.existsSync(productSpecPath) ? fs.readFileSync(productSpecPath, "utf8") : "";
+
+  const sliceEntries = fs
+    .readdirSync(sliceAbs, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_"));
+
+  const violations = [];
+
+  for (const entry of sliceEntries) {
+    const sliceName = entry.name;
+    const dirAbs = path.join(sliceAbs, sliceName);
+    const relDir = `${sliceDirRel.replace(/\/$/, "")}/${sliceName}`;
+
+    // 1. SPEC.md 存在・行数チェック
+    const specPath = path.join(dirAbs, specName);
+    if (!fs.existsSync(specPath)) {
+      violations.push({
+        msg: `${relDir}/${specName} が存在しません`,
+        fix: `docs/AI_DEV_PLAYBOOK.md の Feature SPEC Template で ${relDir}/${specName} を作成してください`,
+      });
+    } else {
+      const content = fs.readFileSync(specPath, "utf8").replace(/\r\n/g, "\n").trim();
+      const lines = content ? content.split("\n").length : 0;
+      if (lines > maxLines) {
+        violations.push({
+          msg: `${relDir}/${specName} が上限 ${maxLines} 行を超えています (${lines} 行)`,
+          fix: `Living Spec を20〜30行程度の現行仕様へ簡潔に整理してください`,
+        });
+      }
+    }
+
+    // 2. PRODUCT_SPEC.md への登録漏れチェック
+    if (productSpecRaw && !productSpecRaw.includes(sliceName)) {
+      violations.push({
+        msg: `スライス '${sliceName}' が ${sdd.productSpecPath} に記載されていません`,
+        fix: `${sdd.productSpecPath} の「機能スライス一覧（Living Index）」へ '${sliceName}' を追記してください`,
+      });
+    }
+
+    // 3. テストファイル存在チェック
+    const allFiles = collectFiles(dirAbs, /.*/);
+    const hasUnit = allFiles.some((f) => unitRe.test(path.basename(f)) && !e2eRe.test(path.basename(f)));
+    const hasE2e = allFiles.some((f) => e2eRe.test(path.basename(f)));
+
+    if (sdd.requireUnitTest !== false && !hasUnit) {
+      violations.push({
+        msg: `${relDir} に単体/結合テストがありません`,
+        fix: `${relDir}/${specName} の受け入れ基準に基づき単体/結合テストを追加してください`,
+      });
+    }
+    if (sdd.requireE2eTest !== false && !hasE2e) {
+      violations.push({
+        msg: `${relDir} に実ブラウザE2Eテストがありません`,
+        fix: `${relDir}/${specName} の主要導線・異常系を検証する E2E テスト（*.e2e.*）を追加してください`,
+      });
+    }
+  }
+
+  return { violations };
+}
+
+// --- Stage 5: ui-catalog ---
+function checkUiCatalog(config) {
+  const ui = config.uiCatalog;
+  if (!ui || ui.enabled === false || !isConfigured(ui.dir) || !isConfigured(ui.catalogFile)) {
+    return { violations: [], skipped: "uiCatalog 無効または未設定のためスキップ" };
+  }
+  const dirAbs = path.join(ROOT, ui.dir);
+  const catalogAbs = path.join(ROOT, ui.catalogFile);
+  if (!fs.existsSync(dirAbs)) {
+    return { violations: [], skipped: `${ui.dir} 未作成のためスキップ` };
+  }
+  if (!fs.existsSync(catalogAbs)) {
+    return {
+      violations: [
+        {
+          msg: `共有UIカタログ ${ui.catalogFile} が存在しません`,
+          fix: `${ui.dir} の全UI部品を再エクスポートする ${ui.catalogFile} を作成してください`,
+        },
+      ],
+    };
+  }
+
+  const catalogRaw = stripCommentsPreserveLines(fs.readFileSync(catalogAbs, "utf8"));
+  const exts = config.sourceExtensions ?? [".ts", ".tsx", ".js", ".jsx"];
+  const extRegex = new RegExp(`(${exts.map((e) => e.replace(".", "\\.")).join("|")})$`);
+  const ignoreRe = new RegExp(ui.ignoreRegex ?? "(index\\.|\\.(test|spec|e2e|stories)\\.|\\.d\\.ts$)");
+
+  const violations = [];
+  for (const entry of fs.readdirSync(dirAbs, { withFileTypes: true })) {
+    if (path.resolve(dirAbs, entry.name) === path.resolve(catalogAbs)) continue;
+    if (entry.isDirectory()) {
+      const folderName = entry.name;
+      if (folderName.startsWith(".") || folderName.startsWith("_")) continue;
+      if (
+        !catalogRaw.includes(`./${folderName}`) &&
+        !catalogRaw.includes(`/${folderName}"`) &&
+        !catalogRaw.includes(`/${folderName}'`)
+      ) {
+        violations.push({
+          msg: `共有UI '${ui.dir}/${folderName}' が ${ui.catalogFile} からエクスポートされていません`,
+          fix: `${ui.catalogFile} に \`export * from "./${folderName}";\` 等を追加してカタログを同期してください`,
+        });
+      }
+      continue;
+    }
+    if (!extRegex.test(entry.name) || ignoreRe.test(entry.name)) continue;
+    const base = entry.name.replace(extRegex, "");
+    const exportRe = new RegExp(`["']\\./${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\.[^"']+)?["']`);
+    if (!exportRe.test(catalogRaw)) {
+      violations.push({
+        msg: `共有UI '${ui.dir}/${entry.name}' が ${ui.catalogFile} からエクスポートされていません`,
+        fix: `${ui.catalogFile} に \`export * from "./${base}";\` を追加してカタログを同期してください`,
+      });
+    }
+  }
+
+  return { violations };
+}
+
+// --- Stage 6: e2e-hygiene ---
+function checkE2eHygiene(config) {
+  const dirs = (config.e2eHygiene?.dirs ?? []).filter(isConfigured);
+  const fileRe = new RegExp(config.e2eHygiene?.fileRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
+
+  const files = [...new Set(dirs.flatMap((d) => collectFiles(path.join(ROOT, d), fileRe)))];
+  if (files.length === 0) {
+    return { violations: [], skipped: "E2Eテストファイル未作成のためスキップ" };
+  }
+
+  const patterns = [
+    {
+      re: /\b(?:test|describe|it)\.only\s*\(/,
+      allowable: false,
+      msg: ".only() が残っています",
+      fix: ".only() を削除し、全テストが実行される状態に戻してください",
+    },
+    {
+      re: /\b(?:test|describe|it)\.(?:skip|fixme)\s*\(/,
+      allowable: true,
+      msg: ".skip() / .fixme() が含まれています",
+      fix: "テストを修正して有効化してください（一時的な環境制約のみ `// harness-allow: <理由>` を明記）",
+    },
+    {
+      re: /\bwaitForTimeout\s*\(|\bnew\s+Promise\s*\(\s*(?:\([^)]*\)|[a-zA-Z0-9_]+)\s*=>\s*setTimeout\b/,
+      allowable: true,
+      msg: "固定時間待機（waitForTimeout / sleep）が検出されました",
+      fix: "アクセシビリティ基準のロケータ（getByRole等）と自動待機・状態アサーション（expect(...).toBeVisible()等）へ置き換えてください",
+    },
+  ];
+
+  const violations = [];
+  for (const fileAbs of files) {
+    const relFile = toPosix(path.relative(ROOT, fileAbs));
+    const raw = fs.readFileSync(fileAbs, "utf8").replace(/\r\n/g, "\n");
+    const rawLines = raw.split("\n");
+    const strippedLines = stripCommentsPreserveLines(raw).split("\n");
+
+    for (let i = 0; i < strippedLines.length; i++) {
+      const line = strippedLines[i];
+      for (const rule of patterns) {
+        if (!rule.re.test(line)) continue;
+        if (!rule.allowable) {
+          violations.push({ msg: `${relFile}:${i + 1}: ${rule.msg}`, fix: rule.fix });
+          continue;
+        }
+        const directive = checkAllowDirective(rawLines, [i]);
+        if (directive.invalidReason) {
+          violations.push({
+            msg: `${relFile}:${i + 1}: harness-allow の理由が不足しています`,
+            fix: "`// harness-allow: <5文字以上の具体的な理由>` を明記してください",
+          });
+        } else if (!directive.allowed) {
+          violations.push({ msg: `${relFile}:${i + 1}: ${rule.msg}`, fix: rule.fix });
+        }
+      }
+    }
+  }
+
+  return { violations };
+}
+
+// --- Runner (Fail-Fast by default) ---
+function main() {
+  const loaded = loadConfig();
+  if (!loaded.ok) {
+    for (const v of loaded.violations) {
+      console.error(`[FAIL:config] ${v.msg}\n  [FIX] ${v.fix}`);
+    }
+    process.exit(1);
+  }
+  const config = loaded.config;
+
+  const stageMap = {
+    rules: () => checkRules(),
+    deps: () => checkDeps(config),
+    boundary: () => checkBoundary(config),
+    sdd: () => checkSdd(config),
+    "ui-catalog": () => checkUiCatalog(config),
+    "e2e-hygiene": () => checkE2eHygiene(config),
+  };
+
+  const stagesToRun = selectedStages ?? VALID_STAGES;
+  let failedCount = 0;
+
+  for (const stage of stagesToRun) {
+    const res = stageMap[stage]();
+    if (res.violations.length > 0) {
+      failedCount++;
+      console.error(`\n[FAIL] stage: ${stage} (${res.violations.length}件)`);
+      for (const v of res.violations) {
+        console.error(`  - ${v.msg}`);
+        if (v.fix) console.error(`    [FIX] ${v.fix}`);
+      }
+      console.error(`  [RE-RUN] node scripts/check-harness.mjs --only=${stage}`);
+      if (!runAll) {
+        console.error(`\n[check-harness] Fail-Fast: '${stage}' で停止しました（全件確認は --all）。`);
+        process.exit(1);
+      }
+    } else if (res.skipped) {
+      console.log(`[SKIP] ${stage}: ${res.skipped}`);
+    } else {
+      console.log(`[PASS] ${stage}`);
+    }
+  }
+
+  if (failedCount > 0) {
+    process.exit(1);
+  }
+  console.log(`\n[check-harness] All checks passed (${stagesToRun.join(", ")}).`);
+}
+
+main();

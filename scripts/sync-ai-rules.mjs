@@ -9,6 +9,7 @@ const ruleFiles = [
 const initCheckedFiles = [
   ".ai-rules/10-project-immutable.md",
   "docs/PRODUCT_SPEC.md",
+  "harness.config.json",
 ];
 const MAX_MUTABLE_LINES = 80;
 const INIT_MARKER = "<!-- INIT_REQUIRED -->";
@@ -25,7 +26,16 @@ for (const filePath of initCheckedFiles) {
     continue;
   }
   const raw = fs.readFileSync(fullUrl, "utf8");
-  if (raw.includes(INIT_MARKER)) {
+  if (filePath.endsWith(".json")) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed._initRequired === true) {
+        errors.push(`${filePath} has "_initRequired": true. Remove it after bootstrap.`);
+      }
+    } catch (err) {
+      errors.push(`${filePath} is invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  } else if (raw.includes(INIT_MARKER)) {
     errors.push(`${filePath} still contains "${INIT_MARKER}". Complete bootstrap first.`);
   }
   const matches = [...new Set(raw.match(PLACEHOLDER_REGEX) ?? [])];

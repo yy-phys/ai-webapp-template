@@ -34,7 +34,10 @@
 - {{PRE_APPROVAL_OPERATIONS}}
 
 ## コマンド・Git・設計方針
-- **必須検証コマンド:** {{REQUIRED_VERIFY_COMMANDS}} + `node scripts/sync-ai-rules.mjs --check`
+- **3階層検証ゲート（すべて Fail-Fast 順）:**
+  - `check:harness`（実装中・`pre-commit`）: `node scripts/check-harness.mjs`（部分再実行: `--only=<stage>`）
+  - `verify:task`（通常タスク完了前）: `check:harness` → {{STATIC_CHECK_CMD}} → {{SLICE_UNIT_TEST_CMD}} → {{SLICE_E2E_AND_SMOKE_CMD}}
+  - `verify:full`（機能完成・共有領域/認証/レイアウト変更・CI）: `check:harness` → {{STATIC_CHECK_CMD}} → {{FULL_UNIT_TEST_CMD}} → `test:e2e` → `audit:modern-web`
 - **許可ローカルDBコマンド:** {{ALLOWED_LOCAL_DB_COMMANDS}}
 - **Git運用:** {{GIT_POLICY}}
 - **エラー形式・固有方針:** {{ERROR_FORMAT_AND_PROJECT_POLICY}}

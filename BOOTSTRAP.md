@@ -4,8 +4,8 @@
 現在は **未初期化状態** です。以下の手順を順番に実行し、完了時に本ファイル（`BOOTSTRAP.md`）を削除してください。
 
 > **このフェーズでの編集権限**
-> - 編集許可: `.ai-rules/10-project-immutable.md`、`docs/PRODUCT_SPEC.md`、`README.md`、`.mwgrc`、および削除対象の `BOOTSTRAP.md`（生成物 `AGENTS.md` はスクリプト経由で生成）
-> - 編集禁止: `.ai-rules/00-core-immutable.md`、`scripts/sync-ai-rules.mjs`、`.githooks/pre-commit`、`docs/AI_DEV_PLAYBOOK.md`
+> - 編集許可: `.ai-rules/10-project-immutable.md`、`harness.config.json`、`docs/PRODUCT_SPEC.md`、`README.md`、`.mwgrc`、および削除対象の `BOOTSTRAP.md`（生成物 `AGENTS.md` はスクリプト経由で生成）
+> - 編集禁止: `.ai-rules/00-core-immutable.md`、`scripts/sync-ai-rules.mjs`、`scripts/check-harness.mjs`、`.githooks/pre-commit`、`docs/AI_DEV_PLAYBOOK.md`
 
 ---
 
@@ -23,12 +23,13 @@
    - **ディレクトリ・境界設計:** 選定フレームワークの標準慣習（Idiomaticな構成）に沿ったスライス配置先、Public API、共有ドメイン領域、共有UI・デザイントークン領域、共有UIカタログ、編集禁止領域
    - **Web標準・UIガードレール:** Baseline ターゲット、`modern-web-guidance` の導入方法と `set-baseline` 値、Linterによる生HTML要素・任意値ハードコード抑止の具体ルール
    - **テスト・E2E構成:** 単体/結合および実ブラウザE2Eツール、配置先、スモーク/全件の実行区分、テスト環境分離（テスト用DB・ローカルサーバ自動起動・失敗時トレース保存）
-   - **コマンド・運用規定:** 必須検証コマンド、許可ローカルDBコマンド、Git運用、共通エラー形式、事前承認が必要な操作
+   - **コマンド・運用規定:** 3階層検証ゲート（`check:harness` / `verify:task` / `verify:full`）、許可ローカルDBコマンド、Git運用、共通エラー形式、事前承認が必要な操作
    - ※DB不要など該当しない項目は「該当なし」と明記する。
 
 ## ステップ2: テンプレートの穴埋めと `README.md` 初版作成
-合意内容を以下3ファイルへ反映すること。
+合意内容を以下4ファイルへ反映すること。
 - **`.ai-rules/10-project-immutable.md`:** `<!-- INIT_REQUIRED -->` とすべての `{{...}}` を確定値で置換する。「適切に〜」等の抽象表現を残さず、必ず**実パス・実CLIコマンド・具体Linterルール**で埋めること。
+- **`harness.config.json`:** `"_initRequired": true` を削除し、すべての `{{...}}` を確定した実パス・パターンへ置換すること（該当しない項目は `enabled: false` または `null` に設定）。
 - **`docs/PRODUCT_SPEC.md`:** `<!-- INIT_REQUIRED -->` とすべての `{{...}}` をステップ1-Aの概要で埋めること（技術スタック・開発規約はここへ書かない）。
 - **`README.md`（新規作成）:** ステップ1-A/1-Bの確定内容をもとに、開発対象Webアプリ向けの説明書初版（アプリ概要・対象ユーザー/利用シーン・採用技術スタック・今後のセットアップ/検証コマンド予定）を作成する。
 
@@ -40,10 +41,10 @@
    - `npx modern-web-guidance@latest set-baseline <確定値>` を実行し、`.mwgrc` を確認する。
 3. **`BOOTSTRAP.md`（本ファイル）を削除する。**
 4. `node scripts/sync-ai-rules.mjs` を実行して `AGENTS.md` を生成する。
-5. `node scripts/sync-ai-rules.mjs --check` を実行し、終了コード `0` を確認する（プレースホルダ残存・`BOOTSTRAP.md` 残存・`README.md` 未作成がないことを検証）。
+5. `node scripts/check-harness.mjs` を実行し、終了コード `0` を確認する（ルール同期・プレースホルダ残存・`BOOTSTRAP.md` 残存・`README.md` 未作成・`harness.config.json` の整合を一括検証。未作成の `src/` 等は `[SKIP]` となる）。
 
 ## ステップ4: 完了報告と停止
 - 確定した設計概要、更新・生成・削除したファイル一覧、およびステップ3の検証結果を報告すること。
-- 次の工程へ進む前に、人間へ差分確認と初回ブートストラップコミット（`git add -A && git commit -m "chore: bootstrap ai-driven development setup"`）の実行を促すこと（このコミット完了後に `.ai-rules/10-project-immutable.md` の変更ロックが有効になる）。
-- 次のスキャフォールディング工程では機能実装に入る前に **(1) アプリ本体初期化 (2) 標準スクリプト登録（`prepare`, `sync:ai-rules`, `check:ai-rules`, `audit:modern-web`, `update:modern-web`, `test:e2e`, `test:e2e:smoke`）とUIガードレール用Linter設定 (3) E2Eテスト基盤の導入と初期スモークテストの疎通確認 (4) `README.md` のセットアップ・起動・テスト手順を実際のコマンドへ更新** を行う計画であることを確認して停止すること。
+- 次の工程へ進む前に、人間へ差分確認と初回ブートストラップコミット（`git add -A && git commit -m "chore: bootstrap ai-driven development setup"`）の実行を促すこと（このコミット完了後に `.ai-rules/10-project-immutable.md` と `harness.config.json` の変更ロックが有効になる）。
+- 次のスキャフォールディング工程では機能実装に入る前に **(1) アプリ本体初期化 (2) 標準スクリプト登録（`prepare`, `sync:ai-rules`, `check:ai-rules`, `check:harness`, `verify:task`, `verify:full`, `audit:modern-web`, `update:modern-web`, `test:e2e`, `test:e2e:smoke`）とUIガードレール用Linter設定 (3) E2Eテスト基盤の導入と初期スモークテストの疎通確認 (4) `README.md` のセットアップ・起動・テスト手順を実際のコマンドへ更新** を行う計画であることを確認して停止すること。
 - 以降は生成された `AGENTS.md` および `docs/AI_DEV_PLAYBOOK.md` に厳密に従って開発を進めること。

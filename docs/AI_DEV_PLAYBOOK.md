@@ -16,9 +16,10 @@
    - `AGENTS.md` 第2・3章に従い最小Diffで実装する。`SPEC.md` の受け入れ基準・異常系に基づき、単体/結合テストおよび実ブラウザE2Eテストを追加・更新する。
    - 画面・データモデル・スライス構成が変わった場合は `docs/PRODUCT_SPEC.md` を、アプリ概要・主な機能・環境構築・コマンド等に影響がある場合は `README.md` も最新化する。
 5. **Phase 5: Verification Gate（検証ゲート）**
-   - `10` の必須検証コマンドをすべて実行し、終了コード `0` を確認する。失敗時は修正して再実行する。
-   - E2Eの実行範囲は `10` の実行区分（特定スライス変更＝スライスE2E＋`test:e2e:smoke` / 機能完成・共有領域変更＝`test:e2e` 全件）に従う。
-   - 大きなUI改修・機能完成時は `audit:modern-web`（`legacy-scan`）を実行し、不要なJS・レガシー記述を除去する。
+   - 実装途中の構造確認は `check:harness`（失敗ステージの再確認は `node scripts/check-harness.mjs --only=<stage>`）を随時実行する。
+   - 完了前の最終ゲートは変更範囲に応じて `10` の定義に従い実行し、終了コード `0` を確認する。
+     - 特定スライスのみの変更 → **`verify:task`**
+     - 機能完成時、または共有領域・認証・レイアウト変更時 → **`verify:full`**（`audit:modern-web` の不要JS/レガシー指摘も解消する）
    - E2Eを実行できない環境制約がある場合は完了扱いにせず「Section 4: Stop Report」で報告する。
 6. **Phase 6: Learning Sync（必要時のみ）**
    - 再現性のある制約・罠・E2E知見を得た場合のみ `.ai-rules/20-project-mutable.md` を更新し、`node scripts/sync-ai-rules.mjs` と `--check` を実行する。
@@ -51,11 +52,12 @@
 - **仕様同期:** [対象 `SPEC.md`・`docs/PRODUCT_SPEC.md`・`README.md` の更新内容／なし]
 - **Web標準 / UI確認:** [参照した modern-web-guidance、利用した共有UI、`audit:modern-web` 結果]
 - **検証結果:**
-  - `check:ai-rules`: PASS / FAIL
+  - 実行ゲート: `verify:task` / `verify:full`
+  - `check:harness`（rules/deps/boundary/sdd/ui-catalog/e2e-hygiene）: PASS / FAIL
   - 静的検証（型・Lint）: PASS / FAIL
   - 単体・結合テスト: PASS（件数） / FAIL
   - E2Eテスト（実行区分: スライス+スモーク / 全件）: PASS（件数） / FAIL
-- **置いた前提・例外対応:** [軽微な判断・例外対応・無関係な既存テスト失敗など／なければ「なし」]
+- **置いた前提・例外対応:** [軽微な判断・例外対応（型回避/Linter抑制/`harness-allow` 等）・無関係な既存テスト失敗など／なければ「なし」]
 - **学習メモ更新:** [更新あり（内容） / なし]
 ```
 

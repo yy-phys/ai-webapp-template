@@ -9,10 +9,10 @@ if [ "${ALLOW_IMMUTABLE_EDIT:-0}" = "1" ]; then
   exit 0
 fi
 
-# 2. .ai-rules/ と AGENTS.md の未ステージ変更を拒否（部分ステージによる不整合防止）
-unstaged="$(git status --porcelain -- .ai-rules AGENTS.md | awk 'substr($0, 2, 1) != " "')"
+# 2. .ai-rules/・AGENTS.md・harness.config.json の未ステージ変更を拒否（部分ステージによる不整合防止）
+unstaged="$(git status --porcelain -- .ai-rules AGENTS.md harness.config.json | awk 'substr($0, 2, 1) != " "')"
 if [ -n "$unstaged" ]; then
-  echo "[pre-commit] ERROR: Unstaged changes in .ai-rules/ or AGENTS.md:" >&2
+  echo "[pre-commit] ERROR: Unstaged changes in .ai-rules/, AGENTS.md, or harness.config.json:" >&2
   echo "$unstaged" >&2
   exit 1
 fi
@@ -41,11 +41,11 @@ fi
 locked_hits="$(
   git diff --cached --name-only | while IFS= read -r file; do
     case "$file" in
-      .ai-rules/00-core-immutable.md|scripts/sync-ai-rules.mjs|.githooks/pre-commit|docs/AI_DEV_PLAYBOOK.md)
+      .ai-rules/00-core-immutable.md|scripts/sync-ai-rules.mjs|scripts/check-harness.mjs|.githooks/pre-commit|docs/AI_DEV_PLAYBOOK.md)
         printf '%s\n' "$file"
         ;;
-      .ai-rules/10-project-immutable.md)
-        # 初回ブートストラップコミットのみ 10 の確定書き込みを許可
+      .ai-rules/10-project-immutable.md|harness.config.json)
+        # 初回ブートストラップコミットのみ 10 と harness.config.json の確定書き込みを許可
         if [ "$is_bootstrap_commit" -ne 1 ]; then
           printf '%s\n' "$file"
         fi
@@ -62,5 +62,5 @@ if [ -n "$locked_hits" ]; then
   exit 1
 fi
 
-# 6. プレースホルダ残存・20の行数上限・AGENTS.md 同期チェック
-node scripts/sync-ai-rules.mjs --check
+# 6. 軽量ハーネス一括チェック（ルール同期・依存・境界・SDD・UIカタログ・E2E衛生）
+node scripts/check-harness.mjs
