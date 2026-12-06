@@ -10,9 +10,10 @@ const initCheckedFiles = [
   ".ai-rules/10-project-immutable.md",
   "docs/PRODUCT_SPEC.md",
   "harness.config.json",
+  ".github/workflows/ci.yml",
 ];
 const MAX_MUTABLE_LINES = 80;
-const INIT_MARKER = "<!-- INIT_REQUIRED -->";
+const INIT_MARKERS = ["<!-- INIT_REQUIRED -->", "# INIT_REQUIRED"];
 const PLACEHOLDER_REGEX = /\{\{[A-Z0-9_]+\}\}/g;
 
 const isCheck = process.argv.includes("--check");
@@ -35,8 +36,8 @@ for (const filePath of initCheckedFiles) {
     } catch (err) {
       errors.push(`${filePath} is invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
     }
-  } else if (raw.includes(INIT_MARKER)) {
-    errors.push(`${filePath} still contains "${INIT_MARKER}". Complete bootstrap first.`);
+  } else if (INIT_MARKERS.some((marker) => raw.includes(marker))) {
+    errors.push(`${filePath} still contains an init marker. Complete bootstrap first.`);
   }
   const matches = [...new Set(raw.match(PLACEHOLDER_REGEX) ?? [])];
   if (matches.length > 0) {

@@ -2,7 +2,7 @@
 
 ## 1. 優先順位・編集権限・実行手順
 - 優先順位は **`00` ＞ `10` ＞ `20`**。矛盾時は上位を優先する。
-- `.ai-rules/00-core-immutable.md`・`10-project-immutable.md`・`harness.config.json`・`scripts/sync-ai-rules.mjs`・`scripts/check-harness.mjs`・`.githooks/pre-commit`・`AGENTS.md`・`docs/AI_DEV_PLAYBOOK.md` の直接編集を禁止する。
+- `.ai-rules/00-core-immutable.md`・`10-project-immutable.md`・`harness.config.json`・`.github/workflows/ci.yml`・`scripts/sync-ai-rules.mjs`・`scripts/check-harness.mjs`・`.githooks/pre-commit`・`AGENTS.md`・`docs/AI_DEV_PLAYBOOK.md` の直接編集を禁止する。
 - `ALLOW_IMMUTABLE_EDIT=1` や `--no-verify` 等、Gitフック・保護機構をバイパスする操作の自律実行を禁止する。
 - タスクの進行手順と報告形式は `docs/AI_DEV_PLAYBOOK.md` に従う。
 

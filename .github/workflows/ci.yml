@@ -1,0 +1,94 @@
+# INIT_REQUIRED
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    name: Harness Check (Fail-Fast)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      initialized: ${{ steps.state.outputs.initialized }}
+      has_manifest: ${{ steps.state.outputs.has_manifest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect template initialization state
+        id: state
+        shell: bash
+        run: |
+          if [ -f "BOOTSTRAP.md" ]; then
+            echo "initialized=false" >> "$GITHUB_OUTPUT"
+            echo "has_manifest=false" >> "$GITHUB_OUTPUT"
+            echo "[CI] BOOTSTRAP.md exists (template uninitialized). Skipping checks."
+          else
+            echo "initialized=true" >> "$GITHUB_OUTPUT"
+            if [ -f "{{APP_MANIFEST_FILE}}" ]; then
+              echo "has_manifest=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "has_manifest=false" >> "$GITHUB_OUTPUT"
+              echo "[CI] App manifest ({{APP_MANIFEST_FILE}}) not found yet. Skipping verify:full until scaffolding."
+            fi
+          fi
+
+      - name: Setup Node.js
+        if: steps.state.outputs.initialized == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "{{CI_NODE_VERSION}}"
+
+      - name: Run check:harness
+        if: steps.state.outputs.initialized == 'true'
+        run: node scripts/check-harness.mjs
+
+  verify-full:
+    name: Full Verification (verify:full)
+    needs: harness
+    if: needs.harness.outputs.initialized == 'true' && needs.harness.outputs.has_manifest == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "{{CI_NODE_VERSION}}"
+
+      - name: Setup runtime and install dependencies
+        shell: bash
+        run: |
+          {{CI_INSTALL_CMD}}
+
+      - name: Install E2E browser dependencies
+        shell: bash
+        run: |
+          {{CI_E2E_SETUP_CMD}}
+
+      - name: Run verify:full
+        shell: bash
+        env:
+          CI: "true"
+        run: |
+          {{CI_VERIFY_FULL_CMD}}
+
+      - name: Upload E2E debug artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-debug-artifacts
+          path: |
+            {{CI_E2E_ARTIFACT_PATH}}
+          if-no-files-found: ignore
+          retention-days: 7
