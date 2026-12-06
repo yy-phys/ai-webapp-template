@@ -27,13 +27,13 @@
    - **CI実行設定（GitHub Actions）:** 使用するNodeバージョン、マニフェストファイル名、CI上の依存インストール・E2Eブラウザ導入・`verify:full` 実行コマンド、失敗時E2Eアーティファクト出力パス
    - ※DB不要など該当しない項目は「該当なし」と明記する。
 
-## ステップ2: テンプレートの穴埋めと `README.md` 初版作成
+## ステップ2: テンプレートの穴埋めと `README.md` の全面書き換え
 合意内容を以下5ファイルへ反映すること。
 - **`.ai-rules/10-project-immutable.md`:** `<!-- INIT_REQUIRED -->` とすべての `{{...}}` を確定値で置換する。「適切に〜」等の抽象表現を残さず、必ず**実パス・実CLIコマンド・具体Linterルール**で埋めること。
 - **`harness.config.json`:** `"_initRequired": true` を削除し、すべての `{{...}}` を確定した実パス・パターンへ置換すること（該当しない項目は `enabled: false` または `null` に設定）。
 - **`.github/workflows/ci.yml`:** `# INIT_REQUIRED` を削除し、すべての `{{...}}` を確定したNodeバージョン・実コマンド・実パスへ置換すること（選定スタックが追加ランタイムやDBサービスコンテナ・キャッシュ設定を要する場合は `verify-full` ジョブへ追記してよい）。
 - **`docs/PRODUCT_SPEC.md`:** `<!-- INIT_REQUIRED -->` とすべての `{{...}}` をステップ1-Aの概要で埋めること（技術スタック・開発規約はここへ書かない）。
-- **`README.md`（新規作成）:** ステップ1-A/1-Bの確定内容をもとに、開発対象Webアプリ向けの説明書初版（アプリ概要・対象ユーザー/利用シーン・採用技術スタック・今後のセットアップ/検証コマンド予定）を作成する。
+- **`README.md`（全面書き換え）:** テンプレート用の説明と `<!-- INIT_REQUIRED -->` をすべて削除し、ステップ1-A/1-Bの確定内容をもとに開発対象Webアプリ向けの説明書初版（アプリ概要・対象ユーザー/利用シーン・採用技術スタック・今後のセットアップ/検証コマンド予定）へ書き換えること。
 
 ## ステップ3: 基盤初期化・自己削除・動作確認
 以下を順に実行すること。
@@ -43,7 +43,7 @@
    - `npx modern-web-guidance@latest set-baseline <確定値>` を実行し、`.mwgrc` を確認する。
 3. **`BOOTSTRAP.md`（本ファイル）を削除する。**
 4. `node scripts/sync-ai-rules.mjs` を実行して `AGENTS.md` を生成する。
-5. `node scripts/check-harness.mjs` を実行し、終了コード `0` を確認する（ルール同期・プレースホルダ残存・`BOOTSTRAP.md` 残存・`README.md` 未作成・`harness.config.json`・`.github/workflows/ci.yml` の整合を一括検証。未作成の `src/` 等は `[SKIP]` となる）。
+5. `node scripts/check-harness.mjs` を実行し、終了コード `0` を確認する（ルール同期・プレースホルダ残存・`BOOTSTRAP.md` 残存・`README.md` 未書き換え/空・`harness.config.json`・`.github/workflows/ci.yml` の整合を一括検証。未作成の `src/` 等は `[SKIP]` となる）。
 
 ## ステップ4: 完了報告と停止
 - 確定した設計概要、更新・生成・削除したファイル一覧、およびステップ3の検証結果を報告すること。

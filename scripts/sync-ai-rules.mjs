@@ -11,6 +11,7 @@ const initCheckedFiles = [
   "docs/PRODUCT_SPEC.md",
   "harness.config.json",
   ".github/workflows/ci.yml",
+  "README.md",
 ];
 const MAX_MUTABLE_LINES = 80;
 const INIT_MARKERS = ["<!-- INIT_REQUIRED -->", "# INIT_REQUIRED"];
@@ -51,8 +52,8 @@ if (isCheck && fs.existsSync(new URL("BOOTSTRAP.md", root))) {
 }
 if (isCheck) {
   const readmeUrl = new URL("README.md", root);
-  if (!fs.existsSync(readmeUrl) || fs.readFileSync(readmeUrl, "utf8").trim().length === 0) {
-    errors.push("README.md is missing or empty. Create app README.md during bootstrap.");
+  if (fs.existsSync(readmeUrl) && fs.readFileSync(readmeUrl, "utf8").trim().length === 0) {
+    errors.push("README.md is empty. Rewrite README.md for the app during bootstrap.");
   }
 }
 
