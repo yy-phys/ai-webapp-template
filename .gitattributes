@@ -1,0 +1,7 @@
+AGENTS.md text eol=lf
+BOOTSTRAP.md text eol=lf
+README.md text eol=lf
+.ai-rules/*.md text eol=lf
+.githooks/* text eol=lf
+docs/*.md text eol=lf
+scripts/*.mjs text eol=lf
