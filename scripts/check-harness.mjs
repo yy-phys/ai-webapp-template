@@ -269,7 +269,7 @@ function checkBoundary(config) {
   };
 
   const importRe =
-    /\bimport\s+["']([^"']+)["']|\b(?:import|export)\s+(?:type\s+)?(?:[\w$*, \t]+|\{[\w$*,\s]*\})+\s+from\s+["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g;
+    /\bimport\s+["']([^"']+)["']|\b(?:import|export)\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\}|[\w$]+(?:\s*,\s*(?:\*\s+as\s+[\w$]+|\{[^}]*\}))?)\s+from\s+["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g;
 
   const violations = [];
 
