@@ -4,7 +4,7 @@
 以下の手順で **初期設定 → 基盤初期化 → アプリ土台スキャフォールディング** までを一貫して進め、完了時に本ファイル（`BOOTSTRAP.md`）を削除してください。
 
 > **このフェーズでの編集権限と冪等性原則**
-> - **編集許可:** Project Configuration（`.ai-rules/10-project-immutable.md`・`harness.config.json`・`.github/workflows/ci.yml`）、`docs/PRODUCT_SPEC.md`、`README.md`、`.mwgrc`、スキャフォールディング成果物、および削除対象の `BOOTSTRAP.md`（`AGENTS.md` はスクリプト経由で生成）
+> - **編集許可:** Project Configuration（`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml`）、`docs/PRODUCT_SPEC.md`、`README.md`、`.mwgrc`、スキャフォールディング成果物、および削除対象の `BOOTSTRAP.md`（`AGENTS.md` はスクリプト経由で生成）
 > - **編集禁止（Core Rules）:** `.ai-rules/00-core-immutable.md`、`scripts/*`、`.githooks/pre-commit`、`docs/AI_DEV_PLAYBOOK.md`
 > - **冪等性:** 途中中断からの再実行や部分適用に備え、**既に確定済みの設定・既存のユーザー実装（`src/`・`package.json`・アプリ固有の `README.md` や `docs/PRODUCT_SPEC.md` 等）は上書き破壊しないこと**。未初期化マーカー（`INIT_REQUIRED` / `_initRequired`）や未置換プレースホルダ（`{{...}}`）が残る箇所のみ補完・更新する。
 
@@ -30,7 +30,7 @@
 
 ## ステップ2: 設定確定・基盤初期化（冪等）
 合意内容を以下5ファイルへ反映する（既に初期化済み・ユーザー編集済みの箇所は保持する）。
-1. **`.ai-rules/10-project-immutable.md`:** `<!-- INIT_REQUIRED -->` と全 `{{...}}` を実パス・実CLIコマンド・具体Linterルールへ置換する。
+1. **`.ai-rules/10-project-config.md`:** `<!-- INIT_REQUIRED -->` と全 `{{...}}` を実パス・実CLIコマンド・具体Linterルールへ置換する。
 2. **`harness.config.json`:** `"_initRequired": true` を削除し、全 `{{...}}` を確定値へ置換する（`boundary.publicApiFiles`・`sdd.e2eExemptSlices`・`verify.task`・`verify.full` を含む。不要ステップは `null`）。
 3. **`.github/workflows/ci.yml`:** `# INIT_REQUIRED` を削除し、全 `{{...}}` を確定値へ置換する。
 4. **`docs/PRODUCT_SPEC.md`:** `<!-- INIT_REQUIRED -->` と全 `{{...}}` をアプリ概要で埋める（技術規約は書かない）。

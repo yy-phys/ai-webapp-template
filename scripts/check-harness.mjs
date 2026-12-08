@@ -219,7 +219,7 @@ function checkDeps(config) {
       if (typeof version === "string" && prereleaseRe.test(version)) {
         violations.push({
           msg: `${manifestRel} (${field}): "${name}": "${version}" はプレリリース版です`,
-          fix: `互換性のある安定版へ変更してください（固定例外なら 10-project-immutable.md と harness.config.json の deps.allowPrerelease へ事前承認のうえ記載）`,
+          fix: `互換性のある安定版へ変更してください（固定例外なら 10-project-config.md と harness.config.json の deps.allowPrerelease へ事前承認のうえ記載）`,
         });
       }
     }

@@ -272,7 +272,7 @@ test("ui-catalog, e2e-hygiene, and deps stages enforce hygiene and report allows
 test("sync-ai-rules: detects uninitialized markers/placeholders and syncs AGENTS.md cleanly", () => {
   const dir = createWorkspace({
     ".ai-rules/00-core-immutable.md": "# Core\n- rule 1\n",
-    ".ai-rules/10-project-immutable.md": "<!-- INIT_REQUIRED -->\n# Config\n- {{STACK}}\n",
+    ".ai-rules/10-project-config.md": "<!-- INIT_REQUIRED -->\n# Config\n- {{STACK}}\n",
     ".ai-rules/20-project-mutable.md": "# Notes\n- note 1\n",
     "docs/PRODUCT_SPEC.md": "# Product\n- overview\n",
     "harness.config.json": JSON.stringify(baseConfig()),
@@ -288,7 +288,7 @@ test("sync-ai-rules: detects uninitialized markers/placeholders and syncs AGENTS
     assert.match(uninitRes.stderr, /BOOTSTRAP\.md still exists/);
 
     // Complete initialization
-    fs.writeFileSync(path.join(dir, ".ai-rules/10-project-immutable.md"), "# Config\n- TypeScript\n", "utf8");
+    fs.writeFileSync(path.join(dir, ".ai-rules/10-project-config.md"), "# Config\n- TypeScript\n", "utf8");
     fs.rmSync(path.join(dir, "BOOTSTRAP.md"));
 
     const syncRes = runNode(SYNC_AI_RULES, dir);
@@ -361,7 +361,7 @@ test("pre-commit: blocks Core Rules edits while allowing Project Configuration e
   const repoRoot = path.resolve(SCRIPT_DIR, "..");
   const dir = createWorkspace({
     ".ai-rules/00-core-immutable.md": "# Core\n- rule\n",
-    ".ai-rules/10-project-immutable.md": "# Config\n- stack\n",
+    ".ai-rules/10-project-config.md": "# Config\n- stack\n",
     ".ai-rules/20-project-mutable.md": "# Mutable\n- note\n",
     "docs/PRODUCT_SPEC.md": "# Product\n- overview\n",
     "docs/AI_DEV_PLAYBOOK.md": "# Playbook\n",
@@ -397,9 +397,9 @@ test("pre-commit: blocks Core Rules edits while allowing Project Configuration e
     assert.equal(initialCommit.status, 0, initialCommit.stderr);
 
     // 1. Project Configuration change should pass with NOTICE
-    fs.writeFileSync(path.join(dir, ".ai-rules/10-project-immutable.md"), "# Config\n- stack updated\n", "utf8");
+    fs.writeFileSync(path.join(dir, ".ai-rules/10-project-config.md"), "# Config\n- stack updated\n", "utf8");
     assert.equal(runNode(path.join(dir, "scripts/sync-ai-rules.mjs"), dir).status, 0);
-    assert.equal(git(["add", ".ai-rules/10-project-immutable.md", "AGENTS.md"]).status, 0);
+    assert.equal(git(["add", ".ai-rules/10-project-config.md", "AGENTS.md"]).status, 0);
     const configCommit = git(["commit", "-m", "chore: update project config"]);
     assert.equal(configCommit.status, 0, configCommit.stderr);
     assert.match(configCommit.stderr, /NOTICE: Project Configuration file\(s\) modified/);

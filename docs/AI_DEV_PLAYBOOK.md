@@ -6,7 +6,7 @@
 
 1. **Phase 1: Stop Check（着手前判定）**
    - `AGENTS.md` 第4章の停止条件・事前承認対象に該当するか確認する。該当する場合は実装せず「Section 5: Stop Report」を出力して待機する。
-   - **Project Configuration（`.ai-rules/10-project-immutable.md`・`harness.config.json`・`.github/workflows/ci.yml`）の変更が必要な場合:** 着手前に **変更理由・影響範囲・ロールバック方針** を提示して人間の合意を得てから更新し、`node scripts/sync-ai-rules.mjs` で同期する。
+   - **Project Configuration（`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml`）の変更が必要な場合:** 着手前に **変更理由・影響範囲・ロールバック方針** を提示して人間の合意を得てから更新し、`node scripts/sync-ai-rules.mjs` で同期する。
 2. **Phase 2: Read-before-Write（事前調査）**
    - `AGENTS.md`、`docs/PRODUCT_SPEC.md`、対象または類似スライス1つ（`SPEC.md`・実装・単体/E2Eテスト）、および `10` 指定の共有UIカタログ・トークン定義を読み込む。
    - 3スライス以上で重複する純粋ドメイン補助が見つかった場合は、Rule of Three に従い共有領域への昇格を検討する。

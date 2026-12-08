@@ -50,7 +50,7 @@ fi
 config_hits="$(
   git diff --cached --name-only | while IFS= read -r file; do
     case "$file" in
-      .ai-rules/10-project-immutable.md|harness.config.json|.github/workflows/ci.yml)
+      .ai-rules/10-project-config.md|harness.config.json|.github/workflows/ci.yml)
         printf '%s\n' "$file"
         ;;
     esac

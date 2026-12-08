@@ -20,7 +20,7 @@
 | :--- | :--- | :--- | :--- |
 | `BOOTSTRAP.md` | 初回ヒアリング・構成確定・スキャフォールディング手順 | 導入用 | 初期化完了時に削除 |
 | `.ai-rules/00-core-immutable.md` | AI駆動開発コア規約（境界・検証マトリクス・Rule of Three・安全境界） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
-| `.ai-rules/10-project-immutable.md` | プロジェクト固有設定（スタック・2口Public API・検証コマンド・UIガードレール） | **Project Config**（合意のうえ更新可） | 構成変更時に更新 → `AGENTS.md` 同期 |
+| `.ai-rules/10-project-config.md` | プロジェクト固有設定（スタック・2口Public API・検証コマンド・UIガードレール） | **Project Config**（合意のうえ更新可） | 構成変更時に更新 → `AGENTS.md` 同期 |
 | `.ai-rules/20-project-mutable.md` | AI自律学習メモ（上限80行） | **Mutable** | 知見獲得時にAI更新 → `AGENTS.md` 同期 |
 | `AGENTS.md` | `.ai-rules/{00,10,20}` から自動生成されるAI向け規範 | 自動生成物 | `node scripts/sync-ai-rules.mjs` で同期 |
 | `docs/PRODUCT_SPEC.md` | プロダクト全体地図（画面・データモデル・スライス一覧） | アプリ仕様 | 機能追加時に更新 |
@@ -83,7 +83,7 @@ node scripts/verify-task.mjs <slice> --dry-run
 
 ## 5. Project Configuration の変更と冪等な再設定
 
-- 初回初期化後に技術スタック・ディレクトリ構成・`publicApiFiles`・`e2eExemptSlices`・検証コマンド・CI を変更する場合は、`.ai-rules/10-project-immutable.md`・`harness.config.json`・`.github/workflows/ci.yml` を合意のうえ更新し、`node scripts/sync-ai-rules.mjs` と `node scripts/check-harness.mjs` を実行します（`.githooks/pre-commit` は変更を警告表示しつつコミットをブロックしません）。
+- 初回初期化後に技術スタック・ディレクトリ構成・`publicApiFiles`・`e2eExemptSlices`・検証コマンド・CI を変更する場合は、`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml` を合意のうえ更新し、`node scripts/sync-ai-rules.mjs` と `node scripts/check-harness.mjs` を実行します（`.githooks/pre-commit` は変更を警告表示しつつコミットをブロックしません）。
 - `node scripts/sync-ai-rules.mjs` は既存アプリ実装や `.ai-rules/20-project-mutable.md` を破壊しない冪等操作です。
 
 ---

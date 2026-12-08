@@ -3,7 +3,7 @@
 ## 1. 優先順位・保護区分・実行手順
 - 優先順位は **`00` ＞ `10` ＞ `20`**。矛盾時は上位を優先する。
 - **Core Rules（原則不変・編集禁止）:** `.ai-rules/00-core-immutable.md`・`scripts/sync-ai-rules.mjs`・`scripts/check-harness.mjs`・`scripts/check-harness.test.mjs`・`scripts/verify-task.mjs`・`scripts/verify-full.mjs`・`.githooks/pre-commit`・`docs/AI_DEV_PLAYBOOK.md`・`AGENTS.md`（自動生成物）の直接編集、および `ALLOW_IMMUTABLE_EDIT=1` / `--no-verify` 等の保護迂回を禁止する。
-- **Project Configuration（合意のうえ更新可）:** `.ai-rules/10-project-immutable.md`・`harness.config.json`・`.github/workflows/ci.yml` は正当な設計変更として更新可能。AIが変更する場合は着手前に **変更理由・影響範囲・ロールバック方針** を提示して人間の合意を得てから更新し、`node scripts/sync-ai-rules.mjs` で `AGENTS.md` を同期する。
+- **Project Configuration（合意のうえ更新可）:** `.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml` は正当な設計変更として更新可能。AIが変更する場合は着手前に **変更理由・影響範囲・ロールバック方針** を提示して人間の合意を得てから更新し、`node scripts/sync-ai-rules.mjs` で `AGENTS.md` を同期する。
 - タスクの進行手順と報告形式は `docs/AI_DEV_PLAYBOOK.md` に従う。
 
 ## 2. 実装規律とアーキテクチャ

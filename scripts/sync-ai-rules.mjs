@@ -11,11 +11,11 @@ const rootDir = path.resolve(
 const root = pathToFileURL(`${rootDir}${path.sep}`);
 const ruleFiles = [
   ".ai-rules/00-core-immutable.md",
-  ".ai-rules/10-project-immutable.md",
+  ".ai-rules/10-project-config.md",
   ".ai-rules/20-project-mutable.md",
 ];
 const initCheckedFiles = [
-  ".ai-rules/10-project-immutable.md",
+  ".ai-rules/10-project-config.md",
   "docs/PRODUCT_SPEC.md",
   "harness.config.json",
   ".github/workflows/ci.yml",
