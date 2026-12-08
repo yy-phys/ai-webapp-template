@@ -1,0 +1,102 @@
+# AI Web App Template ガイド（思想・構成・保守）
+
+本ドキュメントは、テンプレートリポジトリ自体の設計思想・ファイル構成・ハーネス仕様・保守手順をまとめたガイドです。開発対象アプリ固有の起動手順や概要はルートの `README.md`、日常のAIタスク実行手順は [docs/AI_DEV_PLAYBOOK.md](AI_DEV_PLAYBOOK.md) に分離しています。
+
+---
+
+## 1. 設計思想と適用範囲（Sweet Spot）
+
+- **スタック非依存（メタテンプレート）:** 特定フレームワークへ固定せず、要件に応じて技術選定したうえで同一の品質ガードレール（軽量SDD・Vertical Slice境界・Web標準ファースト・実ブラウザE2E・単一ランナー検証）を適用します。
+- **実証済みの適用規模:** 個人開発〜小規模フルスタック Web アプリ（目安 **〜8スライス程度**）で、2スライス目以降の立ち上がり速度・一貫性・不具合検出力が最も高く機能します。
+- **中規模化・拡張時の注意点:**
+  - **10スライス超:** ローカル単一ワーカーの全件E2E（`verify:full`）が線形に重くなるため、日常は `verify:task <slice>` を徹底し、CIではテストの並列化・シャーディングを検討してください。
+  - **未検証・高リスク領域:** 複雑な認証/認可（RBAC・マルチテナント）、外部課金/Webhook連携、破壊的DBマイグレーション、SVG/Canvas 等の高度ビジュアル表現では、事前設計と追加の結合・セキュリティ検証を組み合わせてください。
+
+---
+
+## 2. ファイル構成と保護区分
+
+| パス | 役割 | 保護区分 | 初期化後の扱い |
+| :--- | :--- | :--- | :--- |
+| `BOOTSTRAP.md` | 初回ヒアリング・構成確定・スキャフォールディング手順 | 導入用 | 初期化完了時に削除 |
+| `.ai-rules/00-core-immutable.md` | AI駆動開発コア規約（境界・検証マトリクス・Rule of Three・安全境界） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `.ai-rules/10-project-immutable.md` | プロジェクト固有設定（スタック・2口Public API・検証コマンド・UIガードレール） | **Project Config**（合意のうえ更新可） | 構成変更時に更新 → `AGENTS.md` 同期 |
+| `.ai-rules/20-project-mutable.md` | AI自律学習メモ（上限80行） | **Mutable** | 知見獲得時にAI更新 → `AGENTS.md` 同期 |
+| `AGENTS.md` | `.ai-rules/{00,10,20}` から自動生成されるAI向け規範 | 自動生成物 | `node scripts/sync-ai-rules.mjs` で同期 |
+| `docs/PRODUCT_SPEC.md` | プロダクト全体地図（画面・データモデル・スライス一覧） | アプリ仕様 | 機能追加時に更新 |
+| `docs/AI_DEV_PLAYBOOK.md` | AIの標準実行手順（Phase 1〜6）・スキャフォールディング要件・報告形式 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `docs/TEMPLATE_GUIDE.md` | 本ファイル（テンプレートの思想・ハーネス限界・保守手順） | テンプレートガイド | 必要時に参照（不要ならアプリ側で削除可） |
+| `harness.config.json` | 境界（`publicApiFiles`）・SDD（`e2eExemptSlices`）・UIカタログ・`verify` 定義 | **Project Config**（合意のうえ更新可） | 構成変更時に更新 |
+| `scripts/check-harness.mjs` | 6ステージ軽量ハーネス検証（Fail-Fast / `--only` / `--all` / `harness-allow` 可視化） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `scripts/check-harness.test.mjs` | ハーネス・同期・検証ランナーのゼロ依存自己テスト（`node --test`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `scripts/sync-ai-rules.mjs` | `.ai-rules/` → `AGENTS.md` 同期＆未初期化・プレースホルダ検知 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `scripts/verify-task.mjs` | `harness.config.json` の `verify.task` を単一Nodeプロセスで直列実行（`<slice>` 対応） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `scripts/verify-full.mjs` | `harness.config.json` の `verify.full` を単一Nodeプロセスで直列実行 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `.githooks/pre-commit` | Core Rules ロック・Project Config 変更通知・`check-harness.mjs` 実行 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `.github/workflows/ci.yml` | ハーネス自己テスト（未初期化時も実行）＋ `check:harness` → `verify:full` CI | **Project Config**（合意のうえ更新可） | 構成変更時に更新 |
+| `README.md` | テンプレート最小案内（初期化時にアプリ説明書へ全面書き換え） | アプリ説明書 | アプリ説明書として継続更新 |
+
+---
+
+## 3. ハーネスの責務境界と正規表現解析の限界
+
+### 機械検証する項目（`scripts/check-harness.mjs`）
+1. **`rules`:** 未初期化マーカー・プレースホルダ残存、`BOOTSTRAP.md` 残存、`20-project-mutable.md` 行数上限、`AGENTS.md` 同期一致
+2. **`deps`:** 依存マニフェスト（`package.json` 等）のプレリリース版混入
+3. **`boundary`:** 禁止領域参照、共有層→スライス/アプリ逆依存、共有UI→共有ドメイン依存、別スライス内部実装参照（`publicApiFiles` 配列による複数公開口対応）
+4. **`sdd`:** 各スライスの `SPEC.md` 存在・行数上限、`docs/PRODUCT_SPEC.md` 記載漏れ、単体/結合テスト存在、E2Eテスト存在（`sdd.e2eExemptSlices` でUIなしスライスのみ除外可）
+5. **`ui-catalog`:** 共有UIディレクトリ配下の部品が共有UIカタログから再エクスポートされているか
+6. **`e2e-hygiene`:** `.only()` 禁止、理由なき `.skip()` / `.fixme()` / 固定時間待機（`waitForTimeout` / `setTimeout` sleep）禁止、および `harness-allow` 件数・理由のサマリー出力
+
+### ハーネスでは保証しない項目（テスト・AIレビュー・人間判断の責務）
+- 仕様の業務的な正しさ・網羅性
+- テストのアサーション品質・エッジケースの妥当性
+- UI/UX の使いやすさ・視覚デザイン品質
+- アーキテクチャ分割や抽象化の適正さ
+
+### 正規表現ベース解析の対応範囲と限界
+依存ゼロ・高速実行を維持するため、`boundary` ステージは AST パーサを使わず非バックトラック正規表現で静的 import/export を抽出しています。
+- **対象構文:** ESM の `import "..."`、`import/export [type] ... from "..."`、静的文字列引数の `import("...")`
+- **既知の限界:** CommonJS の `require()`、変数・テンプレートリテラルによる動的 `import()`、文字列リテラル内部に書かれた疑似 `import ... from "..."` は精密に解析できません。これらを厳密に検査したい場合は、プロジェクト側の ESLint（`import/no-restricted-paths` 等）を併用してください。
+
+---
+
+## 4. 検証ランナー（`verify:task` / `verify:full`）の仕組み
+
+パッケージマネージャの多重ネスト（`pnpm run A && pnpm run B`）によるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。
+
+```bash
+# スライス指定実行（{slice} プレースホルダを置換）
+node scripts/verify-task.mjs <slice>
+
+# スライス未指定時は cmdWhenNoSlice にフォールバック
+node scripts/verify-task.mjs
+
+# 全件検証
+node scripts/verify-full.mjs
+
+# 実行されるコマンド列の確認（実行せず表示のみ）
+node scripts/verify-task.mjs <slice> --dry-run
+```
+
+---
+
+## 5. Project Configuration の変更と冪等な再設定
+
+- 初回初期化後に技術スタック・ディレクトリ構成・`publicApiFiles`・`e2eExemptSlices`・検証コマンド・CI を変更する場合は、`.ai-rules/10-project-immutable.md`・`harness.config.json`・`.github/workflows/ci.yml` を合意のうえ更新し、`node scripts/sync-ai-rules.mjs` と `node scripts/check-harness.mjs` を実行します（`.githooks/pre-commit` は変更を警告表示しつつコミットをブロックしません）。
+- `node scripts/sync-ai-rules.mjs` は既存アプリ実装や `.ai-rules/20-project-mutable.md` を破壊しない冪等操作です。
+
+---
+
+## 6. テンプレートリポジトリ保守時の手順（人間向け）
+
+1. **ハーネス自己テストの実行（依存インストール不要）:**
+   ```bash
+   node --test scripts/check-harness.test.mjs
+   ```
+2. **Core Rules / テンプレート本体を意図的に更新してコミットする場合:**
+   ```bash
+   git add -A && ALLOW_IMMUTABLE_EDIT=1 git commit -m "<commit message>"
+   ```
+3. **GitHub ブランチ保護（推奨）:**
+   新規アプリリポジトリの **Settings → Rules → Rulesets** で `main` ブランチの Required status checks に `Harness Check (Fail-Fast)` と `Full Verification (verify:full)` を登録すると、ローカルフック迂回時も確実に保護できます。

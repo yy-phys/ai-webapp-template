@@ -1,0 +1,417 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const CHECK_HARNESS = path.join(SCRIPT_DIR, "check-harness.mjs");
+const SYNC_AI_RULES = path.join(SCRIPT_DIR, "sync-ai-rules.mjs");
+const VERIFY_TASK = path.join(SCRIPT_DIR, "verify-task.mjs");
+const VERIFY_FULL = path.join(SCRIPT_DIR, "verify-full.mjs");
+
+/**
+ * Create an isolated temp workspace populated with the given relative files.
+ * @param {Record<string, string>} files
+ */
+function createWorkspace(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-webapp-harness-test-"));
+  for (const [rel, content] of Object.entries(files)) {
+    const abs = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content, "utf8");
+  }
+  return dir;
+}
+
+/**
+ * @param {string} scriptPath
+ * @param {string} rootDir
+ * @param {string[]} extraArgs
+ */
+function runNode(scriptPath, rootDir, extraArgs = []) {
+  return spawnSync(process.execPath, [scriptPath, `--root=${rootDir}`, ...extraArgs], {
+    encoding: "utf8",
+    env: { ...process.env, HARNESS_ROOT: rootDir },
+  });
+}
+
+function baseConfig(overrides = {}) {
+  return {
+    srcDir: "src",
+    aliasPrefix: "@/",
+    sourceExtensions: [".ts", ".tsx", ".js", ".jsx"],
+    boundary: {
+      sliceDir: "src/features",
+      publicApiFiles: ["index.ts", "server.ts"],
+      sharedDir: "src/shared",
+      sharedUiDir: "src/shared/ui",
+      sharedDomainDir: "src/shared/domain",
+      appDir: "src/app",
+      forbiddenTargets: ["_archive"],
+      ...(overrides.boundary ?? {}),
+    },
+    sdd: {
+      productSpecPath: "docs/PRODUCT_SPEC.md",
+      specFileName: "SPEC.md",
+      maxSpecLines: 50,
+      unitTestRegex: "\\.(test|spec)\\.(ts|tsx|js|jsx)$",
+      e2eTestRegex: "\\.e2e\\.(ts|tsx|js|jsx)$",
+      requireUnitTest: true,
+      requireE2eTest: true,
+      e2eExemptSlices: [],
+      ...(overrides.sdd ?? {}),
+    },
+    uiCatalog: {
+      enabled: true,
+      dir: "src/shared/ui",
+      catalogFile: "src/shared/ui/index.ts",
+      ignoreRegex: "(index\\.|\\.(test|spec|e2e|stories)\\.|\\.d\\.ts$)",
+      ...(overrides.uiCatalog ?? {}),
+    },
+    e2eHygiene: {
+      dirs: ["src/features", "e2e"],
+      fileRegex: "\\.e2e\\.(ts|tsx|js|jsx)$",
+      ...(overrides.e2eHygiene ?? {}),
+    },
+    deps: {
+      manifest: "package.json",
+      allowPrerelease: [],
+      ...(overrides.deps ?? {}),
+    },
+    verify: overrides.verify ?? {
+      task: [
+        {
+          name: "unit",
+          cmd: `${process.execPath} -e "console.log('unit:{slice}')"`,
+          cmdWhenNoSlice: `${process.execPath} -e "console.log('unit:all')"`,
+        },
+      ],
+      full: [{ name: "all", cmd: `${process.execPath} -e "console.log('full:ok')"` }],
+    },
+  };
+}
+
+test("boundary: ReDoS regression guard finishes quickly on long export line", () => {
+  const longParams = Array.from({ length: 120 }, (_, i) => `param${i}: string`).join(", ");
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "src/features/alpha/service.ts": `export function veryLongSignature(${longParams}) { return true; }\n`,
+  });
+  try {
+    const start = Date.now();
+    const res = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    const elapsed = Date.now() - start;
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(elapsed < 2000, `Expected fast boundary check, took ${elapsed}ms`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("boundary: supports dual publicApiFiles (index.ts + server.ts) and blocks internals", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "src/features/alpha/index.ts": "export const ui = 1;\n",
+    "src/features/alpha/server.ts": "export const api = 1;\n",
+    "src/features/alpha/internal.ts": "export const secret = 1;\n",
+    "src/features/beta/good.ts": [
+      'import { ui } from "../alpha";',
+      'import { ui as ui2 } from "../alpha/index";',
+      'import { api } from "../alpha/server";',
+      "export const ok = [ui, ui2, api];",
+    ].join("\n"),
+  });
+  try {
+    const okRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(okRes.status, 0, okRes.stderr);
+
+    fs.writeFileSync(
+      path.join(dir, "src/features/beta/bad.ts"),
+      'import { secret } from "../alpha/internal";\nexport const x = secret;\n',
+      "utf8"
+    );
+    const badRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(badRes.status, 1);
+    assert.match(badRes.stderr, /別スライス 'alpha' の内部実装/);
+    assert.match(badRes.stderr, /index\.ts \/ server\.ts/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("boundary: backward compatible with singular publicApiFile and strict when index is omitted", () => {
+  const dirCompat = createWorkspace({
+    "harness.config.json": JSON.stringify({
+      ...baseConfig(),
+      boundary: {
+        sliceDir: "src/features",
+        publicApiFile: "index.ts",
+        sharedDir: "src/shared",
+        sharedUiDir: "src/shared/ui",
+        sharedDomainDir: "src/shared/domain",
+        appDir: "src/app",
+        forbiddenTargets: ["_archive"],
+      },
+    }),
+    "src/features/alpha/index.ts": "export const ui = 1;\n",
+    "src/features/beta/use.ts": 'import { ui } from "../alpha";\nexport const v = ui;\n',
+  });
+  const dirServerOnly = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig({ boundary: { publicApiFiles: ["server.ts"] } })),
+    "src/features/alpha/server.ts": "export const api = 1;\n",
+    "src/features/beta/use.ts": 'import { api } from "../alpha";\nexport const v = api;\n',
+  });
+  try {
+    assert.equal(runNode(CHECK_HARNESS, dirCompat, ["--only=boundary"]).status, 0);
+    const serverOnlyRes = runNode(CHECK_HARNESS, dirServerOnly, ["--only=boundary"]);
+    assert.equal(serverOnlyRes.status, 1);
+    assert.match(serverOnlyRes.stderr, /別スライス 'alpha' の内部実装/);
+  } finally {
+    fs.rmSync(dirCompat, { recursive: true, force: true });
+    fs.rmSync(dirServerOnly, { recursive: true, force: true });
+  }
+});
+
+test("boundary: enforces forbidden targets, shared isolation, and harness-allow summary", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "src/shared/ui/Button.tsx": 'import { calc } from "../domain/calc";\nexport const B = () => calc;\n',
+    "src/shared/domain/calc.ts": 'import { x } from "../../features/alpha/index";\nexport const calc = x;\n',
+    "src/features/alpha/index.ts": 'import { old } from "../_archive/old";\nexport const x = old;\n',
+  });
+  try {
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /共有UI .* は共有ドメイン/);
+    assert.match(failRes.stderr, /共有領域 .* はスライス\/アプリ層へ依存できません/);
+    assert.match(failRes.stderr, /禁止領域 '_archive'/);
+
+    // Replace with valid harness-allow reason and verify summary output
+    fs.rmSync(path.join(dir, "src/shared/ui/Button.tsx"));
+    fs.rmSync(path.join(dir, "src/shared/domain/calc.ts"));
+    fs.writeFileSync(
+      path.join(dir, "src/features/alpha/index.ts"),
+      'import { old } from "../_archive/old"; // harness-allow: 一時的な移行互換テスト用\nexport const x = old;\n',
+      "utf8"
+    );
+    const allowRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(allowRes.status, 0, allowRes.stderr);
+    assert.match(allowRes.stdout, /\[INFO\] harness-allow 検出 \(1件\)/);
+    assert.match(allowRes.stdout, /一時的な移行互換テスト用/);
+
+    // Invalid short reason must fail
+    fs.writeFileSync(
+      path.join(dir, "src/features/alpha/index.ts"),
+      'import { old } from "../_archive/old"; // harness-allow: ok\nexport const x = old;\n',
+      "utf8"
+    );
+    const shortRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(shortRes.status, 1);
+    assert.match(shortRes.stderr, /harness-allow の理由が不足/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("sdd: validates SPEC.md, PRODUCT_SPEC.md, tests, and e2eExemptSlices", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig({ sdd: { e2eExemptSlices: ["calc-core"] } })),
+    "docs/PRODUCT_SPEC.md": "# Product\n- ui-slice\n- calc-core\n",
+    "src/features/ui-slice/SPEC.md": "# Feature: ui-slice\n- ok\n",
+    "src/features/ui-slice/ui.test.ts": "export {};\n",
+    "src/features/ui-slice/ui.e2e.ts": "export {};\n",
+    "src/features/calc-core/SPEC.md": "# Feature: calc-core\n- pure domain\n",
+    "src/features/calc-core/calc.test.ts": "export {};\n",
+  });
+  try {
+    const okRes = runNode(CHECK_HARNESS, dir, ["--only=sdd"]);
+    assert.equal(okRes.status, 0, okRes.stderr);
+
+    // Non-exempt UI slice without e2e must fail
+    fs.rmSync(path.join(dir, "src/features/ui-slice/ui.e2e.ts"));
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=sdd"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /src\/features\/ui-slice に実ブラウザE2Eテストがありません/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ui-catalog, e2e-hygiene, and deps stages enforce hygiene and report allows", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig({ deps: { allowPrerelease: ["allowed-pkg"] } })),
+    "package.json": JSON.stringify({
+      dependencies: { "allowed-pkg": "1.0.0-rc.1", "bad-pkg": "2.0.0-beta.1" },
+    }),
+    "src/shared/ui/index.ts": 'export * from "./Button";\n',
+    "src/shared/ui/Button.tsx": "export const Button = () => null;\n",
+    "src/shared/ui/Dialog.tsx": "export const Dialog = () => null;\n",
+    "e2e/smoke.e2e.ts": [
+      'test.only("bad", () => {});',
+      'test.skip("temp", () => {}); // harness-allow: 外部環境制約のため一時スキップ',
+      "page.waitForTimeout(500);",
+    ].join("\n"),
+  });
+  try {
+    const res = runNode(CHECK_HARNESS, dir, ["--only=deps,ui-catalog,e2e-hygiene", "--all"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /"bad-pkg": "2\.0\.0-beta\.1" はプレリリース版です/);
+    assert.doesNotMatch(res.stderr, /allowed-pkg/);
+    assert.match(res.stderr, /共有UI 'src\/shared\/ui\/Dialog\.tsx'/);
+    assert.match(res.stderr, /\.only\(\) が残っています/);
+    assert.match(res.stderr, /固定時間待機/);
+    assert.match(res.stdout, /\[INFO\] harness-allow 検出 \(1件\)/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("sync-ai-rules: detects uninitialized markers/placeholders and syncs AGENTS.md cleanly", () => {
+  const dir = createWorkspace({
+    ".ai-rules/00-core-immutable.md": "# Core\n- rule 1\n",
+    ".ai-rules/10-project-immutable.md": "<!-- INIT_REQUIRED -->\n# Config\n- {{STACK}}\n",
+    ".ai-rules/20-project-mutable.md": "# Notes\n- note 1\n",
+    "docs/PRODUCT_SPEC.md": "# Product\n- overview\n",
+    "harness.config.json": JSON.stringify(baseConfig()),
+    ".github/workflows/ci.yml": "name: CI\n",
+    "README.md": "# My App\n",
+    "BOOTSTRAP.md": "# Bootstrap\n",
+  });
+  try {
+    const uninitRes = runNode(SYNC_AI_RULES, dir, ["--check"]);
+    assert.equal(uninitRes.status, 1);
+    assert.match(uninitRes.stderr, /init marker/);
+    assert.match(uninitRes.stderr, /unresolved placeholders/);
+    assert.match(uninitRes.stderr, /BOOTSTRAP\.md still exists/);
+
+    // Complete initialization
+    fs.writeFileSync(path.join(dir, ".ai-rules/10-project-immutable.md"), "# Config\n- TypeScript\n", "utf8");
+    fs.rmSync(path.join(dir, "BOOTSTRAP.md"));
+
+    const syncRes = runNode(SYNC_AI_RULES, dir);
+    assert.equal(syncRes.status, 0, syncRes.stderr);
+    assert.ok(fs.existsSync(path.join(dir, "AGENTS.md")));
+
+    const checkRes = runNode(SYNC_AI_RULES, dir, ["--check"]);
+    assert.equal(checkRes.status, 0, checkRes.stderr);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verify-task and verify-full: run steps serially, replace {slice}, handle fallbacks and Fail-Fast", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(
+      baseConfig({
+        verify: {
+          task: [
+            {
+              name: "unit",
+              cmd: `${process.execPath} -e "console.log('run-unit:{slice}')"`,
+              cmdWhenNoSlice: `${process.execPath} -e "console.log('run-unit:all')"`,
+            },
+            { name: "optional", cmd: null },
+          ],
+          full: [
+            { name: "first", cmd: `${process.execPath} -e "console.log('step-1')"` },
+            { name: "second", cmd: `${process.execPath} -e "process.exit(2)"` },
+            { name: "third", cmd: `${process.execPath} -e "console.log('step-3-should-not-run')"` },
+          ],
+        },
+      })
+    ),
+    "src/features/assumptions/index.ts": "export const a = 1;\n",
+  });
+  try {
+    // Slice-specific execution
+    const sliceRes = runNode(VERIFY_TASK, dir, ["assumptions"]);
+    assert.equal(sliceRes.status, 0, sliceRes.stderr);
+    assert.match(sliceRes.stdout, /run-unit:assumptions/);
+    assert.match(sliceRes.stdout, /\[SKIP\] optional/);
+
+    // Fallback when no slice provided
+    const fallbackRes = runNode(VERIFY_TASK, dir);
+    assert.equal(fallbackRes.status, 0, fallbackRes.stderr);
+    assert.match(fallbackRes.stdout, /run-unit:all/);
+
+    // Missing slice rejected
+    const missingSliceRes = runNode(VERIFY_TASK, dir, ["nonexistent"]);
+    assert.equal(missingSliceRes.status, 1);
+    assert.match(missingSliceRes.stderr, /見つかりません/);
+
+    // Invalid slice characters rejected
+    const badSliceRes = runNode(VERIFY_TASK, dir, ["a;rm"]);
+    assert.equal(badSliceRes.status, 1);
+    assert.match(badSliceRes.stderr, /不正なスライス名/);
+
+    // Fail-Fast on verify-full
+    const fullFailRes = runNode(VERIFY_FULL, dir);
+    assert.equal(fullFailRes.status, 1);
+    assert.match(fullFailRes.stdout, /step-1/);
+    assert.doesNotMatch(fullFailRes.stdout, /step-3-should-not-run/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("pre-commit: blocks Core Rules edits while allowing Project Configuration edits with notice", () => {
+  const repoRoot = path.resolve(SCRIPT_DIR, "..");
+  const dir = createWorkspace({
+    ".ai-rules/00-core-immutable.md": "# Core\n- rule\n",
+    ".ai-rules/10-project-immutable.md": "# Config\n- stack\n",
+    ".ai-rules/20-project-mutable.md": "# Mutable\n- note\n",
+    "docs/PRODUCT_SPEC.md": "# Product\n- overview\n",
+    "docs/AI_DEV_PLAYBOOK.md": "# Playbook\n",
+    "harness.config.json": JSON.stringify(baseConfig()),
+    ".github/workflows/ci.yml": "name: CI\n",
+    "README.md": "# App\n",
+  });
+  try {
+    fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+    fs.mkdirSync(path.join(dir, ".githooks"), { recursive: true });
+    for (const name of ["check-harness.mjs", "sync-ai-rules.mjs"]) {
+      fs.copyFileSync(path.join(SCRIPT_DIR, name), path.join(dir, "scripts", name));
+    }
+    const hookDst = path.join(dir, ".githooks/pre-commit");
+    fs.copyFileSync(path.join(repoRoot, ".githooks/pre-commit"), hookDst);
+    fs.chmodSync(hookDst, 0o755);
+
+    const syncInit = runNode(path.join(dir, "scripts/sync-ai-rules.mjs"), dir);
+    assert.equal(syncInit.status, 0, syncInit.stderr);
+
+    const git = (gitArgs, envExtra = {}) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? ""}`, ...envExtra },
+      });
+
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    assert.equal(git(["config", "core.hooksPath", ".githooks"]).status, 0);
+    assert.equal(git(["add", "-A"]).status, 0);
+    // Initial commit after bootstrap should succeed without ALLOW_IMMUTABLE_EDIT
+    const initialCommit = git(["commit", "-m", "initial"]);
+    assert.equal(initialCommit.status, 0, initialCommit.stderr);
+
+    // 1. Project Configuration change should pass with NOTICE
+    fs.writeFileSync(path.join(dir, ".ai-rules/10-project-immutable.md"), "# Config\n- stack updated\n", "utf8");
+    assert.equal(runNode(path.join(dir, "scripts/sync-ai-rules.mjs"), dir).status, 0);
+    assert.equal(git(["add", ".ai-rules/10-project-immutable.md", "AGENTS.md"]).status, 0);
+    const configCommit = git(["commit", "-m", "chore: update project config"]);
+    assert.equal(configCommit.status, 0, configCommit.stderr);
+    assert.match(configCommit.stderr, /NOTICE: Project Configuration file\(s\) modified/);
+
+    // 2. Core Rules change should be blocked
+    fs.writeFileSync(path.join(dir, ".ai-rules/00-core-immutable.md"), "# Core\n- tampered\n", "utf8");
+    assert.equal(runNode(path.join(dir, "scripts/sync-ai-rules.mjs"), dir).status, 0);
+    assert.equal(git(["add", ".ai-rules/00-core-immutable.md", "AGENTS.md"]).status, 0);
+    const coreCommit = git(["commit", "-m", "chore: try core edit"]);
+    assert.equal(coreCommit.status, 1);
+    assert.match(coreCommit.stderr, /Direct modification of Core Rules \/ harness file\(s\) is blocked/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

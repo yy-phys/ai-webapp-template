@@ -5,7 +5,7 @@
   "sourceExtensions": [".ts", ".tsx", ".js", ".jsx"],
   "boundary": {
     "sliceDir": "{{SLICE_DIR}}",
-    "publicApiFile": "{{PUBLIC_API_FILE}}",
+    "publicApiFiles": ["{{PUBLIC_API_FILE}}"],
     "sharedDir": "{{SHARED_DIR}}",
     "sharedUiDir": "{{SHARED_UI_DIR}}",
     "sharedDomainDir": "{{SHARED_DOMAIN_DIR}}",
@@ -19,7 +19,8 @@
     "unitTestRegex": "\\.(test|spec)\\.(ts|tsx|js|jsx)$",
     "e2eTestRegex": "\\.e2e\\.(ts|tsx|js|jsx)$",
     "requireUnitTest": true,
-    "requireE2eTest": true
+    "requireE2eTest": true,
+    "e2eExemptSlices": []
   },
   "uiCatalog": {
     "enabled": true,
@@ -34,5 +35,28 @@
   "deps": {
     "manifest": "package.json",
     "allowPrerelease": []
+  },
+  "verify": {
+    "task": [
+      { "name": "harness", "cmd": "node scripts/check-harness.mjs" },
+      { "name": "static", "cmd": "{{STATIC_CHECK_CMD}}" },
+      {
+        "name": "unit",
+        "cmd": "{{SLICE_UNIT_TEST_CMD}}",
+        "cmdWhenNoSlice": "{{FULL_UNIT_TEST_CMD}}"
+      },
+      {
+        "name": "e2e",
+        "cmd": "{{SLICE_E2E_AND_SMOKE_CMD}}",
+        "cmdWhenNoSlice": "{{SMOKE_E2E_CMD}}"
+      }
+    ],
+    "full": [
+      { "name": "harness", "cmd": "node scripts/check-harness.mjs" },
+      { "name": "static", "cmd": "{{STATIC_CHECK_CMD}}" },
+      { "name": "unit", "cmd": "{{FULL_UNIT_TEST_CMD}}" },
+      { "name": "e2e", "cmd": "{{FULL_E2E_CMD}}" },
+      { "name": "modern-web", "cmd": "{{AUDIT_MODERN_WEB_CMD}}" }
+    ]
   }
 }

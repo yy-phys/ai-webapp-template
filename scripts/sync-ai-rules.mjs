@@ -1,6 +1,14 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const root = new URL("..", import.meta.url);
+const args = process.argv.slice(2);
+const rootArg = args.find((a) => a.startsWith("--root="));
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(
+  rootArg ? rootArg.slice("--root=".length) : process.env.HARNESS_ROOT || path.resolve(scriptDir, "..")
+);
+const root = pathToFileURL(`${rootDir}${path.sep}`);
 const ruleFiles = [
   ".ai-rules/00-core-immutable.md",
   ".ai-rules/10-project-immutable.md",

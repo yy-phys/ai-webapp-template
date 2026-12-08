@@ -42,11 +42,25 @@ jobs:
             fi
           fi
 
+      - name: Setup Node.js (template self-test)
+        if: steps.state.outputs.initialized == 'false'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run harness self-tests (template mode)
+        if: steps.state.outputs.initialized == 'false'
+        run: node --test scripts/check-harness.test.mjs
+
       - name: Setup Node.js
         if: steps.state.outputs.initialized == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "{{CI_NODE_VERSION}}"
+
+      - name: Run harness self-tests
+        if: steps.state.outputs.initialized == 'true'
+        run: node --test scripts/check-harness.test.mjs
 
       - name: Run check:harness
         if: steps.state.outputs.initialized == 'true'

@@ -3,10 +3,14 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const rootArg = args.find((a) => a.startsWith("--root="));
+const ROOT = path.resolve(
+  rootArg ? rootArg.slice("--root=".length) : process.env.HARNESS_ROOT || path.resolve(SCRIPT_DIR, "..")
+);
 const CONFIG_PATH = path.join(ROOT, "harness.config.json");
 
-const args = process.argv.slice(2);
 const runAll = args.includes("--all");
 const onlyArg = args.find((a) => a.startsWith("--only="));
 const selectedStages = onlyArg
@@ -83,30 +87,44 @@ function stripCommentsPreserveLines(source) {
 }
 
 /**
- * Check `// harness-allow: <reason>` on any of the given 0-based line indices or their immediately preceding line.
- * Returns { allowed: boolean, invalidReason: boolean }
+ * Check `// harness-allow: <reason>` on any of the given 0-based line indices (inline or standalone)
+ * or as a standalone comment on the immediately preceding line.
+ * Returns { allowed: boolean, invalidReason: boolean, reason: string }
  * @param {string[]} rawLines
  * @param {number[]} lineIndices 0-based
  */
 function checkAllowDirective(rawLines, lineIndices) {
-  const candidateIndices = new Set();
+  const inlineIndices = new Set(lineIndices);
+  const precedingIndices = new Set();
   for (const idx of lineIndices) {
-    candidateIndices.add(idx);
-    if (idx > 0) candidateIndices.add(idx - 1);
+    if (idx > 0 && !inlineIndices.has(idx - 1)) {
+      precedingIndices.add(idx - 1);
+    }
   }
   let sawInvalid = false;
-  for (const idx of candidateIndices) {
+  for (const idx of inlineIndices) {
     const line = rawLines[idx] ?? "";
     const match = line.match(/\/\/\s*harness-allow(?::(.*))?$/);
     if (match) {
       const reason = (match[1] ?? "").trim();
       if (reason.length >= 5) {
-        return { allowed: true, invalidReason: false };
+        return { allowed: true, invalidReason: false, reason };
       }
       sawInvalid = true;
     }
   }
-  return { allowed: false, invalidReason: sawInvalid };
+  for (const idx of precedingIndices) {
+    const line = rawLines[idx] ?? "";
+    const match = line.match(/^\s*\/\/\s*harness-allow(?::(.*))?$/);
+    if (match) {
+      const reason = (match[1] ?? "").trim();
+      if (reason.length >= 5) {
+        return { allowed: true, invalidReason: false, reason };
+      }
+      sawInvalid = true;
+    }
+  }
+  return { allowed: false, invalidReason: sawInvalid, reason: "" };
 }
 
 /** @param {string} text @param {number} index */
@@ -148,10 +166,13 @@ function loadConfig() {
 
 // --- Stage 1: rules ---
 function checkRules() {
+  const localSyncScript = path.join(ROOT, "scripts/sync-ai-rules.mjs");
+  const syncScript = fs.existsSync(localSyncScript) ? localSyncScript : path.join(SCRIPT_DIR, "sync-ai-rules.mjs");
   try {
-    execFileSync(process.execPath, [path.join(ROOT, "scripts/sync-ai-rules.mjs"), "--check"], {
+    execFileSync(process.execPath, [syncScript, "--check"], {
       stdio: "pipe",
       encoding: "utf8",
+      env: { ...process.env, HARNESS_ROOT: ROOT },
     });
     return { violations: [] };
   } catch (err) {
@@ -224,7 +245,14 @@ function checkBoundary(config) {
   const sharedUiPrefix = isConfigured(b.sharedUiDir) ? `${b.sharedUiDir.replace(/\/$/, "")}/` : null;
   const sharedDomainPrefix = isConfigured(b.sharedDomainDir) ? `${b.sharedDomainDir.replace(/\/$/, "")}/` : null;
   const appPrefix = isConfigured(b.appDir) ? `${b.appDir.replace(/\/$/, "")}/` : null;
-  const publicApiBase = (b.publicApiFile ?? "index").replace(extRegex, "");
+  const rawPublicApis = Array.isArray(b.publicApiFiles)
+    ? b.publicApiFiles.filter(isConfigured)
+    : isConfigured(b.publicApiFile)
+      ? [b.publicApiFile]
+      : [];
+  const publicApiFiles = rawPublicApis.length > 0 ? rawPublicApis : ["index"];
+  const publicApiBases = [...new Set(publicApiFiles.map((f) => f.replace(extRegex, "").replace(/^\/+|\/+$/g, "")))];
+  const publicApiLabel = publicApiFiles.join(" / ");
   const aliasPrefix = isConfigured(config.aliasPrefix) ? config.aliasPrefix : null;
   const forbiddenTargets = b.forbiddenTargets ?? [];
 
@@ -251,7 +279,10 @@ function checkBoundary(config) {
 
   const isSlicePublicApi = (target, sliceName) => {
     const base = `${slicePrefix}${sliceName}`;
-    return target === base || target === `${base}/${publicApiBase}`;
+    if (publicApiBases.includes("index") && target === base) {
+      return true;
+    }
+    return publicApiBases.some((apiBase) => target === `${base}/${apiBase}`);
   };
 
   const matchesForbiddenTarget = (target, ng) => {
@@ -268,10 +299,15 @@ function checkBoundary(config) {
     );
   };
 
+  // 軽量・ゼロ依存維持のため非バックトラック正規表現で静的import/exportを抽出する。
+  // 対象構文: ESMの `import "..."`, `import/export [type] ... from "..."`, 静的文字列の `import("...")`
+  // 既知の限界: CommonJS `require()`、変数/テンプレートリテラルによる動的 `import()`、
+  // 文字列リテラル内部に書かれた疑似 `import ... from "..."` 記述は精密解析できない。
   const importRe =
     /\bimport\s+["']([^"']+)["']|\b(?:import|export)\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\}|[\w$]+(?:\s*,\s*(?:\*\s+as\s+[\w$]+|\{[^}]*\}))?)\s+from\s+["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g;
 
   const violations = [];
+  const allows = [];
 
   for (const fileAbs of collectFiles(srcAbs, extRegex)) {
     const relFile = toPosix(path.relative(ROOT, fileAbs));
@@ -320,7 +356,7 @@ function checkBoundary(config) {
       if (!problem && toSlice && fromSlice !== toSlice) {
         if (!isSlicePublicApi(target, toSlice)) {
           problem = `別スライス '${toSlice}' の内部実装 (${specifier}) を直接参照しています`;
-          fix = `'${slicePrefix}${toSlice}/${b.publicApiFile}'（Public API）経由で参照するか、共通ロジックを共有領域へ移すか、軽微な重複を許容してください`;
+          fix = `'${slicePrefix}${toSlice}' の Public API (${publicApiLabel}) 経由で参照するか、共通ロジックを共有領域へ移すか、軽微な重複を許容してください`;
         }
       }
 
@@ -333,14 +369,16 @@ function checkBoundary(config) {
             msg: `${relFile}:${startLine + 1}: harness-allow の理由が不足しています`,
             fix: `\`// harness-allow: <5文字以上の具体的な理由>\` を明記してください`,
           });
-        } else if (!directive.allowed) {
+        } else if (directive.allowed) {
+          allows.push({ stage: "boundary", file: relFile, line: startLine + 1, reason: directive.reason });
+        } else {
           violations.push({ msg: `${relFile}:${startLine + 1}: ${problem}`, fix });
         }
       }
     }
   }
 
-  return { violations };
+  return { violations, allows };
 }
 
 // --- Stage 4: sdd ---
@@ -359,6 +397,7 @@ function checkSdd(config) {
   const maxLines = sdd.maxSpecLines ?? 50;
   const unitRe = new RegExp(sdd.unitTestRegex ?? "\\.(test|spec)\\.(ts|tsx|js|jsx)$");
   const e2eRe = new RegExp(sdd.e2eTestRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
+  const e2eExemptSlices = new Set(Array.isArray(sdd.e2eExemptSlices) ? sdd.e2eExemptSlices : []);
   const productSpecPath = path.join(ROOT, sdd.productSpecPath ?? "docs/PRODUCT_SPEC.md");
   const productSpecRaw = fs.existsSync(productSpecPath) ? fs.readFileSync(productSpecPath, "utf8") : "";
 
@@ -410,10 +449,10 @@ function checkSdd(config) {
         fix: `${relDir}/${specName} の受け入れ基準に基づき単体/結合テストを追加してください`,
       });
     }
-    if (sdd.requireE2eTest !== false && !hasE2e) {
+    if (sdd.requireE2eTest !== false && !e2eExemptSlices.has(sliceName) && !hasE2e) {
       violations.push({
         msg: `${relDir} に実ブラウザE2Eテストがありません`,
-        fix: `${relDir}/${specName} の主要導線・異常系を検証する E2E テスト（*.e2e.*）を追加してください`,
+        fix: `${relDir}/${specName} の主要導線・異常系を検証する E2E テスト（*.e2e.*）を追加してください（UIを持たない純粋ドメイン/API専用スライスのみ harness.config.json の sdd.e2eExemptSlices へ明示登録可）`,
       });
     }
   }
@@ -512,6 +551,7 @@ function checkE2eHygiene(config) {
   ];
 
   const violations = [];
+  const allows = [];
   for (const fileAbs of files) {
     const relFile = toPosix(path.relative(ROOT, fileAbs));
     const raw = fs.readFileSync(fileAbs, "utf8").replace(/\r\n/g, "\n");
@@ -532,14 +572,16 @@ function checkE2eHygiene(config) {
             msg: `${relFile}:${i + 1}: harness-allow の理由が不足しています`,
             fix: "`// harness-allow: <5文字以上の具体的な理由>` を明記してください",
           });
-        } else if (!directive.allowed) {
+        } else if (directive.allowed) {
+          allows.push({ stage: "e2e-hygiene", file: relFile, line: i + 1, reason: directive.reason });
+        } else {
           violations.push({ msg: `${relFile}:${i + 1}: ${rule.msg}`, fix: rule.fix });
         }
       }
     }
   }
 
-  return { violations };
+  return { violations, allows };
 }
 
 // --- Runner (Fail-Fast by default) ---
@@ -564,9 +606,13 @@ function main() {
 
   const stagesToRun = selectedStages ?? VALID_STAGES;
   let failedCount = 0;
+  const allAllows = [];
 
   for (const stage of stagesToRun) {
     const res = stageMap[stage]();
+    if (Array.isArray(res.allows) && res.allows.length > 0) {
+      allAllows.push(...res.allows);
+    }
     if (res.violations.length > 0) {
       failedCount++;
       console.error(`\n[FAIL] stage: ${stage} (${res.violations.length}件)`);
@@ -583,6 +629,13 @@ function main() {
       console.log(`[SKIP] ${stage}: ${res.skipped}`);
     } else {
       console.log(`[PASS] ${stage}`);
+    }
+  }
+
+  if (allAllows.length > 0) {
+    console.log(`\n[INFO] harness-allow 検出 (${allAllows.length}件):`);
+    for (const item of allAllows) {
+      console.log(`  - [${item.stage}] ${item.file}:${item.line} - ${item.reason}`);
     }
   }
 

@@ -3,13 +3,13 @@ set -eu
 
 cd "$(git rev-parse --show-toplevel)"
 
-# 1. 人間による明示的なバイパス（テンプレート保守・意図的な基盤変更時のみ）
+# 1. 人間による明示的なバイパス（テンプレート保守・意図的なCore Rules変更時のみ）
 if [ "${ALLOW_IMMUTABLE_EDIT:-0}" = "1" ]; then
-  echo "[pre-commit] ALLOW_IMMUTABLE_EDIT=1 detected: bypassing immutable lock and template checks." >&2
+  echo "[pre-commit] ALLOW_IMMUTABLE_EDIT=1 detected: bypassing core lock and template checks." >&2
   exit 0
 fi
 
-# 2. .ai-rules/・AGENTS.md・harness.config.json・.github/workflows/ci.yml の未ステージ変更を拒否（部分ステージによる不整合防止）
+# 2. ルール・設定ファイルの未ステージ変更を拒否（部分ステージによる不整合防止）
 unstaged="$(git status --porcelain -- .ai-rules AGENTS.md harness.config.json .github/workflows/ci.yml | awk 'substr($0, 2, 1) != " "')"
 if [ -n "$unstaged" ]; then
   echo "[pre-commit] ERROR: Unstaged changes in .ai-rules/, AGENTS.md, harness.config.json, or .github/workflows/ci.yml:" >&2
@@ -17,19 +17,7 @@ if [ -n "$unstaged" ]; then
   exit 1
 fi
 
-# 3. ブートストラップ完了コミットかどうかの判定
-#    条件: HEADに BOOTSTRAP.md が存在し、かつ今回のステージングで BOOTSTRAP.md が削除(D)されている
-is_bootstrap_commit=0
-if git rev-parse --verify HEAD >/dev/null 2>&1; then
-  if git cat-file -e HEAD:BOOTSTRAP.md 2>/dev/null; then
-    bootstrap_status="$(git diff --cached --name-status -- BOOTSTRAP.md | awk '{print $1}')"
-    if [ "$bootstrap_status" = "D" ]; then
-      is_bootstrap_commit=1
-    fi
-  fi
-fi
-
-# 4. BOOTSTRAP.md が残ったままのコミットを禁止
+# 3. BOOTSTRAP.md が残ったままのコミットを禁止
 if [ -f "BOOTSTRAP.md" ]; then
   echo "[pre-commit] ERROR: BOOTSTRAP.md still exists." >&2
   echo "  Complete initialization (and remove BOOTSTRAP.md) before committing." >&2
@@ -37,29 +25,42 @@ if [ -f "BOOTSTRAP.md" ]; then
   exit 1
 fi
 
-# 5. Immutable ファイルの変更ロック検査
-locked_hits="$(
+# 4. Core Rules（原則不変）の変更ロック検査（HEADが存在する2回目以降のコミットで有効）
+if git rev-parse --verify HEAD >/dev/null 2>&1; then
+  core_hits="$(
+    git diff --cached --name-only | while IFS= read -r file; do
+      case "$file" in
+        .ai-rules/00-core-immutable.md|scripts/sync-ai-rules.mjs|scripts/check-harness.mjs|scripts/check-harness.test.mjs|scripts/verify-task.mjs|scripts/verify-full.mjs|.githooks/pre-commit|docs/AI_DEV_PLAYBOOK.md)
+          printf '%s\n' "$file"
+          ;;
+      esac
+    done
+  )"
+
+  if [ -n "$core_hits" ]; then
+    echo "[pre-commit] ERROR: Direct modification of Core Rules / harness file(s) is blocked:" >&2
+    printf '%s\n' "$core_hits" | sed 's/^/  - /' >&2
+    echo "  If you (human) intentionally want to update Core Rules, run:" >&2
+    echo "  ALLOW_IMMUTABLE_EDIT=1 git commit ..." >&2
+    exit 1
+  fi
+fi
+
+# 5. Project Configuration（合意のうえ更新可）の変更検知・可視化（ブロックはしない）
+config_hits="$(
   git diff --cached --name-only | while IFS= read -r file; do
     case "$file" in
-      .ai-rules/00-core-immutable.md|scripts/sync-ai-rules.mjs|scripts/check-harness.mjs|.githooks/pre-commit|docs/AI_DEV_PLAYBOOK.md)
-        printf '%s\n' "$file"
-        ;;
       .ai-rules/10-project-immutable.md|harness.config.json|.github/workflows/ci.yml)
-        # 初回ブートストラップコミットのみ 10 / harness.config.json / ci.yml の確定書き込みを許可
-        if [ "$is_bootstrap_commit" -ne 1 ]; then
-          printf '%s\n' "$file"
-        fi
+        printf '%s\n' "$file"
         ;;
     esac
   done
 )"
 
-if [ -n "$locked_hits" ]; then
-  echo "[pre-commit] ERROR: Direct modification of immutable file(s) is blocked:" >&2
-  printf '%s\n' "$locked_hits" | sed 's/^/  - /' >&2
-  echo "  If you (human) intentionally want to update immutable rules, run:" >&2
-  echo "  ALLOW_IMMUTABLE_EDIT=1 git commit ..." >&2
-  exit 1
+if [ -n "$config_hits" ]; then
+  echo "[pre-commit] NOTICE: Project Configuration file(s) modified:" >&2
+  printf '%s\n' "$config_hits" | sed 's/^/  - /' >&2
+  echo "  Ensure the reason, impact, and rollback plan are agreed and AGENTS.md / docs remain in sync." >&2
 fi
 
 # 6. 軽量ハーネス一括チェック（ルール同期・依存・境界・SDD・UIカタログ・E2E衛生）
