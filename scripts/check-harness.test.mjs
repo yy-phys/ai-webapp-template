@@ -415,3 +415,75 @@ test("pre-commit: blocks Core Rules edits while allowing Project Configuration e
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("verify-task --changed: detects changed slices, deduplicates shared steps, and escalates to verify:full", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(
+      baseConfig({
+        verify: {
+          task: [
+            { name: "static", cmd: `${process.execPath} -e "console.log('RUN:static')"` },
+            {
+              name: "unit",
+              cmd: `${process.execPath} -e "console.log('RUN:unit:{slice}')"`,
+              cmdWhenNoSlice: `${process.execPath} -e "console.log('RUN:unit:default')"`,
+            },
+          ],
+          full: [{ name: "full-all", cmd: `${process.execPath} -e "console.log('RUN:full-escalated')"` }],
+        },
+      })
+    ),
+    "README.md": "# App\n",
+    "src/features/alpha/index.ts": "export const a = 1;\n",
+    "src/features/beta/index.ts": "export const b = 1;\n",
+    "src/features/auth/index.ts": "export const auth = 1;\n",
+    "src/shared/ui/Button.tsx": "export const B = () => null;\n",
+  });
+  try {
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    assert.equal(git(["add", "-A"]).status, 0);
+    assert.equal(git(["commit", "-m", "initial"]).status, 0);
+
+    // 1. Docs-only change runs default fallback
+    fs.appendFileSync(path.join(dir, "README.md"), "- doc update\n", "utf8");
+    const docRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(docRes.status, 0, docRes.stderr);
+    assert.match(docRes.stdout, /RUN:unit:default/);
+
+    // 2. Multiple slice changes run non-slice step once and slice step per changed slice
+    fs.appendFileSync(path.join(dir, "src/features/alpha/index.ts"), "export const a2 = 2;\n", "utf8");
+    fs.appendFileSync(path.join(dir, "src/features/beta/index.ts"), "export const b2 = 2;\n", "utf8");
+    const multiRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(multiRes.status, 0, multiRes.stderr);
+    assert.equal((multiRes.stdout.match(/^RUN:static$/gm) ?? []).length, 1);
+    assert.match(multiRes.stdout, /^RUN:unit:alpha$/m);
+    assert.match(multiRes.stdout, /^RUN:unit:beta$/m);
+
+    // 3. Shared UI change escalates automatically to verify:full
+    fs.appendFileSync(path.join(dir, "src/shared/ui/Button.tsx"), "// tweak\n", "utf8");
+    const sharedRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(sharedRes.status, 0, sharedRes.stderr);
+    assert.match(sharedRes.stdout, /verify:full へ昇格/);
+    assert.match(sharedRes.stdout, /RUN:full-escalated/);
+
+    // 4. Auth slice change also escalates automatically to verify:full
+    assert.equal(git(["checkout", "--", "src/shared/ui/Button.tsx"]).status, 0);
+    fs.appendFileSync(path.join(dir, "src/features/auth/index.ts"), "export const auth2 = 2;\n", "utf8");
+    const authRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(authRes.status, 0, authRes.stderr);
+    assert.match(authRes.stdout, /verify:full へ昇格/);
+    assert.match(authRes.stdout, /RUN:full-escalated/);
+
+    // 5. Rejects simultaneous --changed and explicit slice
+    const conflictRes = runNode(VERIFY_TASK, dir, ["alpha", "--changed"]);
+    assert.equal(conflictRes.status, 1);
+    assert.match(conflictRes.stderr, /同時に使用できません/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -30,10 +30,10 @@
 | `scripts/check-harness.mjs` | 6ステージ軽量ハーネス検証（Fail-Fast / `--only` / `--all` / `harness-allow` 可視化） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/check-harness.test.mjs` | ハーネス・同期・検証ランナーのゼロ依存自己テスト（`node --test`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/sync-ai-rules.mjs` | `.ai-rules/` → `AGENTS.md` 同期＆未初期化・プレースホルダ検知 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
-| `scripts/verify-task.mjs` | `harness.config.json` の `verify.task` を単一Nodeプロセスで直列実行（`<slice>` 対応） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `scripts/verify-task.mjs` | `harness.config.json` の `verify.task` を単一Nodeプロセスで直列実行（`<slice>` / `--changed` 自動判定対応） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/verify-full.mjs` | `harness.config.json` の `verify.full` を単一Nodeプロセスで直列実行 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `.githooks/pre-commit` | Core Rules ロック・Project Config 変更通知・`check-harness.mjs` 実行 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
-| `.github/workflows/ci.yml` | ハーネス自己テスト（未初期化時も実行）＋ `check:harness` → `verify:full` CI | **Project Config**（合意のうえ更新可） | 構成変更時に更新 |
+| `.github/workflows/ci.yml` | シークレットスキャン（`gitleaks`）＋ハーネス自己テスト（未初期化時も実行）＋ `check:harness` → `verify:full` CI | **Project Config**（合意のうえ更新可） | 構成変更時に更新 |
 | `README.md` | テンプレート最小案内（初期化時にアプリ説明書へ全面書き換え） | アプリ説明書 | アプリ説明書として継続更新 |
 
 ---
@@ -66,6 +66,12 @@
 パッケージマネージャの多重ネスト（`pnpm run A && pnpm run B`）によるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。
 
 ```bash
+# 変更差分から自動判定（共有領域・認証・設定変更時は自動で verify:full へ昇格）
+node scripts/verify-task.mjs --changed
+
+# 特定ブランチ差分を含めて自動判定（PR前など）
+node scripts/verify-task.mjs --changed --base=main
+
 # スライス指定実行（{slice} プレースホルダを置換）
 node scripts/verify-task.mjs <slice>
 
@@ -76,7 +82,7 @@ node scripts/verify-task.mjs
 node scripts/verify-full.mjs
 
 # 実行されるコマンド列の確認（実行せず表示のみ）
-node scripts/verify-task.mjs <slice> --dry-run
+node scripts/verify-task.mjs --changed --dry-run
 ```
 
 ---
@@ -99,4 +105,4 @@ node scripts/verify-task.mjs <slice> --dry-run
    git add -A && ALLOW_IMMUTABLE_EDIT=1 git commit -m "<commit message>"
    ```
 3. **GitHub ブランチ保護（推奨）:**
-   新規アプリリポジトリの **Settings → Rules → Rulesets** で `main` ブランチの Required status checks に `Harness Check (Fail-Fast)` と `Full Verification (verify:full)` を登録すると、ローカルフック迂回時も確実に保護できます。
+   新規アプリリポジトリの **Settings → Rules → Rulesets** で `main` ブランチの Required status checks に `Secret Scan (Gitleaks)`・`Harness Check (Fail-Fast)`・`Full Verification (verify:full)` を登録すると、ローカルフック迂回時も確実に保護できます。

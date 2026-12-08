@@ -19,7 +19,7 @@
    - 画面・データモデル・スライス構成が変わった場合は `docs/PRODUCT_SPEC.md` を、アプリ概要・機能・起動/テスト手順に影響がある場合は `README.md` も最新化する。
 5. **Phase 5: Verification Gate（変更種別ごとの検証）**
    - 実装途中の構造確認は `node scripts/check-harness.mjs`（部分再実行は `--only=<stage>`）を随時実行する。
-   - 完了前は `AGENTS.md` 第3章の検証マトリクスに従い、該当する検証（`verify:task <slice>` または `verify:full` 等）を実行して終了コード `0` を確認する。
+   - 完了前は `AGENTS.md` 第3章の検証マトリクスに従い、該当する検証（`node scripts/verify-task.mjs --changed` / `verify:task <slice>` / `verify:full` 等）を実行して終了コード `0` を確認する。
    - 検出された `harness-allow` は不要なものを削除し、残存分は完了報告へ必ず明記する。
    - E2Eを実行できない環境制約がある場合は完了扱いにせず「Section 5: Stop Report」で報告する。
 6. **Phase 6: Learning Sync（必要時のみ）**

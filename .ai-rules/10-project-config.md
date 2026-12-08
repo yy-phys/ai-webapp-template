@@ -29,7 +29,7 @@
 
 ## 検証コマンド（単一Nodeプロセス直列ランナー）
 - `check:harness`: `node scripts/check-harness.mjs`（部分再実行: `--only=<stage>`、全件: `--all`）
-- `verify:task`: `node scripts/verify-task.mjs [slice]`（`harness.config.json` の `verify.task` を直列実行）
+- `verify:task`: `node scripts/verify-task.mjs [slice | --changed]`（`harness.config.json` の `verify.task` を直列実行。`--changed` は `git diff` から変更スライスを自動特定し、共有領域・認証・設定変更時は自動で `verify:full` へ昇格）
   - 静的検証: `{{STATIC_CHECK_CMD}}`
   - スライス単体/結合: `{{SLICE_UNIT_TEST_CMD}}`
   - スライスE2E＋スモーク: `{{SLICE_E2E_AND_SMOKE_CMD}}`
