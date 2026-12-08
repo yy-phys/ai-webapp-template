@@ -21,7 +21,7 @@
   - 要件に異なる構成が適する場合（静的サイト・別フレームワーク等）は、要件起点で最適案（必要時のみ代替1案）を提示する。
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
   - ディレクトリ・境界（スライス配置先、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ）
-  - Web標準・UIガードレール（Baseline ターゲット、`modern-web-guidance` 設定、基礎HTML要素禁止・トークン強制Linter）
+  - Web標準・UIガードレール（Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、`modern-web-guidance` 設定、基礎HTML要素禁止・トークン強制Linter）
   - テスト・E2E構成（単体/結合・実ブラウザE2Eツール、E2E共通監視ヘルパー、`sdd.e2eExemptSlices`、テスト環境分離）
   - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド、`{slice}` プレースホルダ含む）
   - CI設定（Nodeバージョン、マニフェスト、インストール・E2Eブラウザ導入・`verify:full`・失敗時アーティファクト）
@@ -38,7 +38,7 @@
 
 続けて基盤初期化を順に実行する：
 1. `chmod +x .githooks/pre-commit && git config core.hooksPath .githooks`
-2. **Modern Web Guidance のセットアップ:** `npx modern-web-guidance@latest set-baseline <確定値>` を実行し `.mwgrc` を確認する（エージェントへのスキル導入等で対話が必要な場合は中断せず、人間が実行すべきコマンドを完了報告へ明記する）。
+2. **Modern Web Guidance のセットアップ:** `npx modern-web-guidance@latest set-baseline <確定値>`（許容値: `widely` / `newly` / `limited` / `YYYY`）を実行し `.mwgrc` を確認する（エージェントへのスキル導入等で対話が必要な場合は中断せず、人間が実行すべきコマンドを完了報告へ明記する）。
 3. `BOOTSTRAP.md`（本ファイル）を削除する。
 4. `node scripts/sync-ai-rules.mjs` を実行して `AGENTS.md` を生成する。
 5. `node scripts/check-harness.mjs` と `node --test scripts/check-harness.test.mjs` を実行し、終了コード `0` を確認する。
@@ -56,5 +56,5 @@ Project Configuration はロックされていないため、人間から「設�
 
 ## ステップ4: 完了報告と初回コミット案内
 - 確定した設計概要、更新・生成・削除したファイル一覧、起動方法、および全検証コマンド（`check:harness`・自己テスト・`verify:full`）の結果を報告する。
-- 人間へ差分確認と初回コミット（`git add -A && git commit -m "chore: bootstrap and scaffold web app"`）を促して停止する。
+- 人間へ差分確認と初回コミット（`git add -A && git commit -m "chore: bootstrap and scaffold web app"`）を促して停止する（初回コミットを済ませることで、以降の機能開発で `verify:task --changed` による変更スライス単位の高速検証が機能する）。
 - 以降は生成された `AGENTS.md` および `docs/AI_DEV_PLAYBOOK.md` に従って機能開発を進める。

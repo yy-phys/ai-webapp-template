@@ -19,7 +19,7 @@
    - 画面・データモデル・スライス構成が変わった場合は `docs/PRODUCT_SPEC.md` を、アプリ概要・機能・起動/テスト手順に影響がある場合は `README.md` も最新化する。
 5. **Phase 5: Verification Gate（変更種別ごとの検証）**
    - 実装途中の構造確認は `node scripts/check-harness.mjs`（部分再実行は `--only=<stage>`）を随時実行する。
-   - 完了前は `AGENTS.md` 第3章の検証マトリクスに従い、該当する検証（`node scripts/verify-task.mjs --changed` / `verify:task <slice>` / `verify:full` 等）を実行して終了コード `0` を確認する。
+   - 完了前は `AGENTS.md` 第3章の検証マトリクスに従い、該当する検証（`node scripts/verify-task.mjs --changed` / `verify:task <slice>` / `verify:full` 等）を実行して終了コード `0` を確認する（未コミットのまま共有領域等を跨いで連続実装する場合は `verify:task <slice>` を明示指定する）。
    - 検出された `harness-allow` は不要なものを削除し、残存分は完了報告へ必ず明記する。
    - E2Eを実行できない環境制約がある場合は完了扱いにせず「Section 5: Stop Report」で報告する。
 6. **Phase 6: Learning Sync（必要時のみ）**
@@ -30,10 +30,12 @@
 1. **アプリ初期化と2口 Public API 構成:** フルスタック構成ではクライアント入口・サーバー入口（例: `index.ts` / `server.ts`）を分離し、`harness.config.json` の `boundary.publicApiFiles` と一致させる。
 2. **標準スクリプトと単一ランナー登録:** `package.json`（またはタスクランナー）へ `prepare`, `sync:ai-rules`, `check:ai-rules`, `check:harness`, `verify:task`（`node scripts/verify-task.mjs`）, `verify:full`（`node scripts/verify-full.mjs`）, `audit:modern-web`, `test:e2e`, `test:e2e:smoke` を登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる（パッケージマネージャの多重ネストを避ける）。
 3. **UIガードレール Linter:** 基礎インタラクティブ要素の生HTML直書き禁止とデザイントークン強制ルールを設定する。
-4. **E2E共通監視ヘルパー:** テスト共通領域（例: `e2e/helpers.*`）に以下を提供する軽量ヘルパーを用意し、全E2Eから利用する。
+4. **E2E共通監視ヘルパーと初期スモークE2E:** テスト共通領域（例: `e2e/helpers.*`）に以下を提供する軽量ヘルパーを用意し、全E2Eから利用する。
    - **異常系4xxの明示除外付きエラー監視:** 未処理例外・意図しない `console.error`・5xx 応答を失敗検知しつつ、バリデーション検証等で意図的に発生させる 4xx（例: `allowHttpStatuses: [422]`）に由来するブラウザ既定ネットワークログのみ除外可能にする。
    - **レイアウト崩れ検知:** Desktop / Mobile 各ビューポートで意図しない横はみ出しがないことを簡易検証できる補助。
-   - **テスト間状態独立:** テスト開始/終了時のDBリセットまたは独立データ作成ヘルパー。
+   - **テスト間状態独立:** テスト開始/終了時のDBリセットまたは独立データ作成ヘルパー（`localStorage` 等のクライアント状態初期化は、リロード永続化検証を壊さないよう初回ロード時のみ実行する等）。
+   - **実行環境の安定化:** 開発サーバ起動中にも衝突しない別ポート起動・起動ロック回避と、ローカル/CI の CPU・メモリ上限に見合う並列ワーカー数設定を行う。
+   - **初期スモークE2E:** アプリシェル（主要ランドマーク・ヘッダー/モーダル等の可視コントロール操作・横はみ出し）を検証し、スライス合成層（`appDir`）の品質下限を担保する。
 5. **`README.md` 更新:** 実際のセットアップ・起動・検証コマンドへ同期する。
 
 ## 3. Feature SPEC Template（`<sliceDir>/<slice>/SPEC.md`・目安20〜30行・上限50行）
