@@ -37,6 +37,7 @@
     "manifest": "package.json",
     "allowPrerelease": []
   },
+  "customChecks": [],
   "verify": {
     "task": [
       { "name": "harness", "cmd": "node scripts/check-harness.mjs" },

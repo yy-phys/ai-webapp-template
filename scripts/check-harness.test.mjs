@@ -401,13 +401,19 @@ test("pre-commit: blocks Core Rules edits while allowing Project Configuration e
     const initialCommit = git(["commit", "-m", "initial"]);
     assert.equal(initialCommit.status, 0, initialCommit.stderr);
 
-    // 1. Project Configuration change should pass with NOTICE
+    // 1. Project Configuration and project-specific harness checks should pass with NOTICE
     fs.writeFileSync(path.join(dir, ".ai-rules/10-project-config.md"), "# Config\n- stack updated\n", "utf8");
+    fs.mkdirSync(path.join(dir, "scripts/project-checks"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "scripts/project-checks/auth-guard.mjs"), "process.exit(0);\n", "utf8");
     assert.equal(runNode(path.join(dir, "scripts/sync-ai-rules.mjs"), dir).status, 0);
-    assert.equal(git(["add", ".ai-rules/10-project-config.md", "AGENTS.md"]).status, 0);
-    const configCommit = git(["commit", "-m", "chore: update project config"]);
+    assert.equal(
+      git(["add", ".ai-rules/10-project-config.md", "AGENTS.md", "scripts/project-checks/auth-guard.mjs"]).status,
+      0
+    );
+    const configCommit = git(["commit", "-m", "chore: update project config and custom check"]);
     assert.equal(configCommit.status, 0, configCommit.stderr);
     assert.match(configCommit.stderr, /NOTICE: Project Configuration file\(s\) modified/);
+    assert.match(configCommit.stderr, /scripts\/project-checks\/auth-guard\.mjs/);
 
     // 2. Core Rules change should be blocked
     fs.writeFileSync(path.join(dir, ".ai-rules/00-core-immutable.md"), "# Core\n- tampered\n", "utf8");
@@ -488,6 +494,46 @@ test("verify-task --changed: detects changed slices, deduplicates shared steps, 
     const conflictRes = runNode(VERIFY_TASK, dir, ["alpha", "--changed"]);
     assert.equal(conflictRes.status, 1);
     assert.match(conflictRes.stderr, /同時に使用できません/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("custom stage: skips when empty, passes on zero exit, and reports failures from project checks", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify({ ...baseConfig(), customChecks: [] }),
+  });
+  try {
+    const skipRes = runNode(CHECK_HARNESS, dir, ["--only=custom"]);
+    assert.equal(skipRes.status, 0, skipRes.stderr);
+    assert.match(skipRes.stdout, /\[SKIP\] custom/);
+
+    fs.writeFileSync(
+      path.join(dir, "harness.config.json"),
+      JSON.stringify({
+        ...baseConfig(),
+        customChecks: [{ name: "ok-check", cmd: `${process.execPath} -e "process.exit(0)"` }],
+      }),
+      "utf8"
+    );
+    const passRes = runNode(CHECK_HARNESS, dir, ["--only=custom"]);
+    assert.equal(passRes.status, 0, passRes.stderr);
+    assert.match(passRes.stdout, /\[PASS\] custom/);
+
+    fs.writeFileSync(
+      path.join(dir, "harness.config.json"),
+      JSON.stringify({
+        ...baseConfig(),
+        customChecks: [
+          { name: "fail-check", cmd: `${process.execPath} -e "console.error('missing auth guard'); process.exit(1)"` },
+        ],
+      }),
+      "utf8"
+    );
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=custom"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /customCheck 'fail-check' が失敗しました/);
+    assert.match(failRes.stderr, /missing auth guard/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

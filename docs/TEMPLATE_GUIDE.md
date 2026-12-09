@@ -26,8 +26,9 @@
 | `docs/PRODUCT_SPEC.md` | プロダクト全体地図（画面・データモデル・スライス一覧） | アプリ仕様 | 機能追加時に更新 |
 | `docs/AI_DEV_PLAYBOOK.md` | AIの標準実行手順（Phase 1〜6）・スキャフォールディング要件・報告形式 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `docs/TEMPLATE_GUIDE.md` | 本ファイル（テンプレートの思想・ハーネス限界・保守手順） | テンプレートガイド | 必要時に参照（不要ならアプリ側で削除可） |
-| `harness.config.json` | 境界（`publicApiFiles`）・SDD（`e2eExemptSlices`）・UIカタログ・`verify` 定義 | **Project Config**（合意のうえ更新可） | 構成変更時に更新 |
-| `scripts/check-harness.mjs` | 6ステージ軽量ハーネス検証（Fail-Fast / `--only` / `--all` / `harness-allow` 可視化） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `harness.config.json` | 境界（`publicApiFiles`・`sharedUiForbiddenDirs`）・SDD（`e2eExemptSlices`）・`customChecks`・`verify` 定義 | **Project Config**（合意のうえ更新可） | 構成変更・ハーネス洗練時に更新 |
+| `scripts/project-checks/*` | 現場固有のカスタムハーネススクリプト（`customChecks` から実行） | **Project Config**（合意のうえ追加・更新可） | 開発の中で継続的に追加・洗練 |
+| `scripts/check-harness.mjs` | 7ステージ軽量ハーネス検証（基本6ステージ＋現場拡張 `custom`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/check-harness.test.mjs` | ハーネス・同期・検証ランナーのゼロ依存自己テスト（`node --test`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/sync-ai-rules.mjs` | `.ai-rules/` → `AGENTS.md` 同期＆未初期化・プレースホルダ検知 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/verify-task.mjs` | `harness.config.json` の `verify.task` を単一Nodeプロセスで直列実行（`<slice>` / `--changed` 自動判定対応） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
@@ -47,6 +48,11 @@
 4. **`sdd`:** 各スライスの `SPEC.md` 存在・行数上限、`docs/PRODUCT_SPEC.md` 記載漏れ、単体/結合テスト存在、E2Eテスト存在（`sdd.e2eExemptSlices` でUIなしスライスのみ除外可）
 5. **`ui-catalog`:** 共有UIディレクトリ配下の部品が共有UIカタログから再エクスポートされているか
 6. **`e2e-hygiene`:** `.only()` 禁止、理由なき `.skip()` / `.fixme()` / 固定時間待機（`waitForTimeout` / `setTimeout` sleep）禁止、および `harness-allow` 件数・理由のサマリー出力
+7. **`custom`（現場拡張スロット）:** `harness.config.json` の `customChecks`（例：`[{ "name": "auth-guard", "cmd": "node scripts/project-checks/auth-guard.mjs" }]`）を順次実行。コアの保護を緩めることなく、現場固有の規約・再発した罠を機械検証へ昇格できる。
+
+### 現場でハーネスを洗練させる進化サイクル
+1. **初回遭遇の罠・回避策:** タスク完了時（Phase 6）に AI が `.ai-rules/20-project-mutable.md` へ自動記録する。
+2. **再発する罠・機械化できる規約:** Linter ルールや `scripts/project-checks/*`（`customChecks`）へ昇格させ、該当メモを `20-project-mutable.md` から削除（卒業）する。これにより 80 行上限を「制限」ではなく「機械化を促す圧力」として機能させる。
 
 ### ハーネスでは保証しない項目（テスト・AIレビュー・人間判断の責務）
 - 仕様の業務的な正しさ・網羅性

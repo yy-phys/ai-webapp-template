@@ -4,8 +4,8 @@
 以下の手順で **初期設定 → 基盤初期化 → アプリ土台スキャフォールディング** までを一貫して進め、完了時に本ファイル（`BOOTSTRAP.md`）を削除してください。
 
 > **このフェーズでの編集権限と冪等性原則**
-> - **編集許可:** Project Configuration（`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml`）、`docs/PRODUCT_SPEC.md`、`README.md`、`.mwgrc`、スキャフォールディング成果物、および削除対象の `BOOTSTRAP.md`（`AGENTS.md` はスクリプト経由で生成）
-> - **編集禁止（Core Rules）:** `.ai-rules/00-core-immutable.md`、`scripts/*`、`.githooks/pre-commit`、`docs/AI_DEV_PLAYBOOK.md`
+> - **編集許可:** Project Configuration（`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml`・`scripts/project-checks/*`）、`docs/PRODUCT_SPEC.md`、`README.md`、`.mwgrc`、スキャフォールディング成果物、および削除対象の `BOOTSTRAP.md`（`AGENTS.md` はスクリプト経由で生成）
+> - **編集禁止（Core Rules）:** `.ai-rules/00-core-immutable.md`、`scripts/sync-ai-rules.mjs`、`scripts/check-harness.mjs`、`scripts/check-harness.test.mjs`、`scripts/verify-task.mjs`、`scripts/verify-full.mjs`、`.githooks/pre-commit`、`docs/AI_DEV_PLAYBOOK.md`
 > - **冪等性:** 途中中断からの再実行や部分適用に備え、**既に確定済みの設定・既存のユーザー実装（`src/`・`package.json`・アプリ固有の `README.md` や `docs/PRODUCT_SPEC.md` 等）は上書き破壊しないこと**。未初期化マーカー（`INIT_REQUIRED` / `_initRequired`）や未置換プレースホルダ（`{{...}}`）が残る箇所のみ補完・更新する。
 
 ---
@@ -17,8 +17,7 @@
 
 確定内容に基づき、以下を簡潔に提示して合意を得る：
 - **技術スタックとディレクトリ構成:**
-  - 特別な制約がない一般的な個人開発・デモフルスタック Web アプリでは、実証済みの標準推奨プリセット（例：`TypeScript + React + Vite + Hono + Native CSS Modules + SQLite/Drizzle + Vitest + Playwright + pnpm`、フルスタック2口 Public API `["index.ts", "server.ts"]`）を基本案として提示し、ゼロベース選定の手間を省く。
-  - 要件に異なる構成が適する場合（静的サイト・別フレームワーク等）は、要件起点で最適案（必要時のみ代替1案）を提示する。
+  - 要件起点で最適な構成（必要時のみ代替1案）を簡潔に提示して合意を得る。特別な指定がない一般的な個人開発・デモ Web アプリでは、実績ある軽量スタック（例：TypeScript ベースのフロント＋必要に応じて軽量 API / 組み込み DB＋実ブラウザ E2E、フルスタック時は2口 Public API `["index.ts", "server.ts"]`）を推奨案として1案提示し、選定の手間を省く。
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
   - ディレクトリ・境界（スライス配置先、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ）
   - Web標準・UIガードレール（Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、`modern-web-guidance` 設定、基礎HTML要素禁止・トークン強制Linter）
@@ -51,6 +50,7 @@ Project Configuration はロックされていないため、人間から「設�
 - 標準スクリプト登録（`verify:task` → `node scripts/verify-task.mjs`、`verify:full` → `node scripts/verify-full.mjs` 等）と UIガードレール Linter 設定
 - E2E共通監視ヘルパー（4xx明示除外・横はみ出し検知・状態リセット）＋初期スモークE2Eの疎通確認
 - `README.md` の起動・テストコマンドを実コマンドへ最終同期し、`node scripts/verify-full.mjs` の通過を確認
+- 立ち上げ・疎通確認中に踏んだ環境・ビルド・ツール・E2E の再現性ある罠があれば、`.ai-rules/20-project-mutable.md` へ初回記録し `node scripts/sync-ai-rules.mjs` で同期する
 
 ---
 

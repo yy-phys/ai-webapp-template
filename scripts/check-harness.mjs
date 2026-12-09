@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -21,7 +21,7 @@ const selectedStages = onlyArg
       .filter(Boolean)
   : null;
 
-const VALID_STAGES = ["rules", "deps", "boundary", "sdd", "ui-catalog", "e2e-hygiene"];
+const VALID_STAGES = ["rules", "deps", "boundary", "sdd", "ui-catalog", "e2e-hygiene", "custom"];
 
 if (selectedStages) {
   const unknown = selectedStages.filter((s) => !VALID_STAGES.includes(s));
@@ -600,6 +600,44 @@ function checkE2eHygiene(config) {
   return { violations, allows };
 }
 
+// --- Stage 7: custom (project-specific extensible checks) ---
+function checkCustom(config) {
+  const checks = Array.isArray(config.customChecks) ? config.customChecks : [];
+  if (checks.length === 0) {
+    return { violations: [], skipped: "customChecks 未設定のためスキップ" };
+  }
+
+  const violations = [];
+  for (let i = 0; i < checks.length; i++) {
+    const item = typeof checks[i] === "string" ? { name: `custom-${i + 1}`, cmd: checks[i] } : checks[i];
+    const name = item?.name || `custom-${i + 1}`;
+    const rawCmd = item?.cmd;
+    if (!isConfigured(rawCmd)) continue;
+
+    const cmd = rawCmd.trim();
+    const res = spawnSync(cmd, {
+      cwd: ROOT,
+      shell: true,
+      encoding: "utf8",
+      env: { ...process.env, HARNESS_ROOT: ROOT },
+    });
+    if (res.error) {
+      violations.push({
+        msg: `customCheck '${name}' の起動に失敗しました: ${res.error.message}`,
+        fix: `harness.config.json の customChecks['${name}'] コマンドを確認してください: ${cmd}`,
+      });
+    } else if (res.status !== 0) {
+      const detail = (res.stderr || res.stdout || "").trim().split("\n").slice(0, 3).join(" / ");
+      violations.push({
+        msg: `customCheck '${name}' が失敗しました (exit ${res.status ?? 1})${detail ? `: ${detail}` : ""}`,
+        fix: `個別実行して違反を解消してください: ${cmd}`,
+      });
+    }
+  }
+
+  return { violations };
+}
+
 // --- Runner (Fail-Fast by default) ---
 function main() {
   const loaded = loadConfig();
@@ -618,6 +656,7 @@ function main() {
     sdd: () => checkSdd(config),
     "ui-catalog": () => checkUiCatalog(config),
     "e2e-hygiene": () => checkE2eHygiene(config),
+    custom: () => checkCustom(config),
   };
 
   const stagesToRun = selectedStages ?? VALID_STAGES;

@@ -3,7 +3,7 @@
 ## 1. 優先順位・保護区分・実行手順
 - 優先順位は **`00` ＞ `10` ＞ `20`**。矛盾時は上位を優先する。
 - **Core Rules（原則不変・編集禁止）:** `.ai-rules/00-core-immutable.md`・`scripts/sync-ai-rules.mjs`・`scripts/check-harness.mjs`・`scripts/check-harness.test.mjs`・`scripts/verify-task.mjs`・`scripts/verify-full.mjs`・`.githooks/pre-commit`・`docs/AI_DEV_PLAYBOOK.md`・`AGENTS.md`（自動生成物）の直接編集、および `ALLOW_IMMUTABLE_EDIT=1` / `--no-verify` 等の保護迂回を禁止する。
-- **Project Configuration（合意のうえ更新可）:** `.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml` は正当な設計変更として更新可能。AIが変更する場合は着手前に **変更理由・影響範囲・ロールバック方針** を提示して人間の合意を得てから更新し、`node scripts/sync-ai-rules.mjs` で `AGENTS.md` を同期する。
+- **Project Configuration（合意のうえ更新可）:** `.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml`・現場拡張ハーネス（`scripts/project-checks/*`）は正当な設計変更・ハーネス洗練として更新可能。AIが変更する場合は着手前に **変更理由・影響範囲・ロールバック方針** を提示して人間の合意を得てから更新し、必要に応じて `node scripts/sync-ai-rules.mjs` で `AGENTS.md` を同期する。
 - タスクの進行手順と報告形式は `docs/AI_DEV_PLAYBOOK.md` に従う。
 
 ## 2. 実装規律とアーキテクチャ
@@ -25,8 +25,8 @@
   - **API / DB 連携の変更:** 上記 ＋ 結合テスト
   - **スライスUI・主要導線の変更:** `verify:task <slice>`（`check:harness` → 静的検証 → 対象単体/結合テスト → 対象スライスE2E＋スモークE2E）
   - **共有UI・共有レイアウト・認証/認可・重要データの変更・機能完成・リリース前:** `verify:full`（`check:harness` → 静的検証 → 全単体/結合テスト → 全E2E → `audit:modern-web`）
-- **実ブラウザE2Eの下限:** 全スライス一律の形式E2Eは要求しない（UIを持たない純粋ドメイン/API専用スライスのみ `harness.config.json` の `sdd.e2eExemptSlices` で明示除外可）。ただし主要ユーザーフロー・データ永続化・ネイティブ HTML/CSS UI（`<dialog>`・Popover・フォーム等）については **Desktop/Mobile 2ビューポートでの実ブラウザE2E** を必須維持する。キーボードショートカットだけでなく可視の主要コントロールを `.first()` 等の安易な曖昧回避なしの A11y 基準ロケータで操作して重複要素を検知し、固定時間待機（`waitForTimeout` / `sleep`）を禁止し、コンソールエラー（明示許容した4xx異常系ログ除く）・未処理例外・意図しない5xx応答を失敗として検知する。
-- **ハーネスとテスト/レビューの責務境界:** ハーネス（`scripts/check-harness.mjs`）は機械検証可能な構造規約（ルール同期・依存・境界・SDD存在・UIカタログ・E2E衛生）に責務を限定する。仕様の正しさ・テストの意味の十分さ・UIの使いやすさ・アーキテクチャの妥当性は、テスト実行・AIレビュー・人間の判断で担保する。
+- **実ブラウザE2Eの下限:** 全スライス一律の形式E2Eは要求しない（UIを持たない純粋ドメイン/API専用スライスのみ `harness.config.json` の `sdd.e2eExemptSlices` で明示除外可）。ただし主要ユーザーフロー・データ永続化・ネイティブ HTML/CSS UI（`<dialog>`・Popover・フォーム等）については **Desktop/Mobile 2ビューポートでの実ブラウザE2E** を必須維持する。キーボードショートカットだけでなく可視の主要コントロールを、安易な先頭要素選択等の曖昧回避を使わないアクセシビリティ基準ロケータで操作して重複要素を検知し、固定時間待機（sleep 等）を禁止し、コンソールエラー（明示許容した4xx異常系ログ除く）・未処理例外・意図しない5xx応答を失敗として検知する。
+- **ハーネスとテスト/レビューの責務境界:** ハーネス（`scripts/check-harness.mjs` の基本6ステージ＋現場拡張 `custom`）は機械検証可能な構造規約に責務を限定する。仕様の正しさ・テストの意味の十分さ・UIの使いやすさ・アーキテクチャの妥当性は、テスト実行・AIレビュー・人間の判断で担保する。
 - **エラー・依存管理:** 例外は握りつぶさず PII を除外してログ記録のうえ `10` 指定のエラー形式へ変換する。パッケージは安定版（プレリリース禁止）を `10` 指定の依存管理CLIで導入する。
 
 ## 4. 停止条件と安全境界
@@ -34,9 +34,10 @@
 - `.env`・認証鍵の読み取り/転記、破壊的Git操作（`push --force` / `reset --hard` / `clean -fd` / `checkout -- .` / 共有履歴改変）、無断 `git push`、本番環境・クラウドCLI・外部副作用コマンド（課金・メール・Webhook等）の自律実行を禁止する。
 - 誤実装の巻き戻しは今回自分が触った範囲に限定するか、人間へ依頼する。ローカル `git commit` とDB操作は `10` の規定に従う。
 
-## 5. 学習メモの自動記録と完了条件
-- **知見の切り分けと自動記録:** タスク実行中に **①想定外のエラー・タイムアウト・Flaky・リトライ、②ツール/FW/バージョン固有の仕様罠、③回避策（workaround）の採用** のいずれかが1回でも発生した場合、完了前に必ず記録要否を判定する。
-  - このプロジェクトの確定設定・コマンド変更 → `10-project-config.md` / `harness.config.json`（事前合意のうえ更新）
-  - 再現性のある環境・FW・テストの罠や回避策 → **`.ai-rules/20-project-mutable.md` へ1〜3行で自動追記**（80行以内・上位ルールの緩和禁止）し、`node scripts/sync-ai-rules.mjs` で同期
-  - 単発のタイプミスや今回限りの個別バグ修正 → 記録しない（肥大化防止）
+## 5. 学習メモの自動記録・ハーネス昇格と完了条件
+- **知見の切り分けと進化サイクル:** タスク実行中に **①想定外のエラー・タイムアウト・Flaky・リトライ、②ツール/FW/バージョン固有の仕様罠、③回避策（workaround）の採用** のいずれかが1回でも発生した場合、完了前に必ず記録・昇格の要否を判定する。
+  - **初回遭遇の再現性ある罠・回避策:** `.ai-rules/20-project-mutable.md` へ1〜3行で自動追記（80行以内・上位ルールの緩和禁止）し、`node scripts/sync-ai-rules.mjs` で同期する。
+  - **2回以上再発する罠／機械検知できる規約:** Linter ルールまたは現場拡張ハーネス（`harness.config.json` の `customChecks` / `scripts/project-checks/`）への昇格を完了報告で提案し、合意・実装後に該当メモを `20-project-mutable.md` から削除して卒業させる。
+  - **確定設定・コマンドの変更:** `10-project-config.md` / `harness.config.json` を事前合意のうえ更新する。
+  - **単発のタイプミスや今回限りの個別バグ修正:** 記録しない（肥大化防止）。
 - 完了前に第3章の検証マトリクスに該当する検証をすべて通し、E2Eを実行できない環境制約がある場合は完了扱いにせず理由と未検証範囲を明示して報告する。

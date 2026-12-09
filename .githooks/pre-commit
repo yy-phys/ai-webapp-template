@@ -46,11 +46,11 @@ if git rev-parse --verify HEAD >/dev/null 2>&1; then
   fi
 fi
 
-# 5. Project Configuration（合意のうえ更新可）の変更検知・可視化（ブロックはしない）
+# 5. Project Configuration・現場拡張ハーネス（合意のうえ更新可）の変更検知・可視化（ブロックはしない）
 config_hits="$(
   git diff --cached --name-only | while IFS= read -r file; do
     case "$file" in
-      .ai-rules/10-project-config.md|harness.config.json|.github/workflows/ci.yml)
+      .ai-rules/10-project-config.md|harness.config.json|.github/workflows/ci.yml|scripts/project-checks/*)
         printf '%s\n' "$file"
         ;;
     esac
