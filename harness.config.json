@@ -9,6 +9,7 @@
     "sharedDir": "{{SHARED_DIR}}",
     "sharedUiDir": "{{SHARED_UI_DIR}}",
     "sharedDomainDir": "{{SHARED_DOMAIN_DIR}}",
+    "sharedUiForbiddenDirs": [],
     "appDir": "{{APP_DIR}}",
     "forbiddenTargets": ["_archive"]
   },

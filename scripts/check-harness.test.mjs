@@ -175,10 +175,13 @@ test("boundary: backward compatible with singular publicApiFile and strict when 
   }
 });
 
-test("boundary: enforces forbidden targets, shared isolation, and harness-allow summary", () => {
+test("boundary: enforces forbidden targets, shared isolation, sharedUiForbiddenDirs, and harness-allow summary", () => {
   const dir = createWorkspace({
-    "harness.config.json": JSON.stringify(baseConfig()),
+    "harness.config.json": JSON.stringify(
+      baseConfig({ boundary: { sharedUiForbiddenDirs: ["src/shared/db"] } })
+    ),
     "src/shared/ui/Button.tsx": 'import { calc } from "../domain/calc";\nexport const B = () => calc;\n',
+    "src/shared/ui/Table.tsx": 'import { db } from "../db";\nexport const T = () => db;\n',
     "src/shared/domain/calc.ts": 'import { x } from "../../features/alpha/index";\nexport const calc = x;\n',
     "src/features/alpha/index.ts": 'import { old } from "../_archive/old";\nexport const x = old;\n',
   });
@@ -186,11 +189,13 @@ test("boundary: enforces forbidden targets, shared isolation, and harness-allow 
     const failRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
     assert.equal(failRes.status, 1);
     assert.match(failRes.stderr, /共有UI .* は共有ドメイン/);
+    assert.match(failRes.stderr, /共有UI .* は非UI共有領域 \(src\/shared\/db\)/);
     assert.match(failRes.stderr, /共有領域 .* はスライス\/アプリ層へ依存できません/);
     assert.match(failRes.stderr, /禁止領域 '_archive'/);
 
     // Replace with valid harness-allow reason and verify summary output
     fs.rmSync(path.join(dir, "src/shared/ui/Button.tsx"));
+    fs.rmSync(path.join(dir, "src/shared/ui/Table.tsx"));
     fs.rmSync(path.join(dir, "src/shared/domain/calc.ts"));
     fs.writeFileSync(
       path.join(dir, "src/features/alpha/index.ts"),

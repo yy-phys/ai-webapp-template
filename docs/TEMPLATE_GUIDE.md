@@ -43,7 +43,7 @@
 ### 機械検証する項目（`scripts/check-harness.mjs`）
 1. **`rules`:** 未初期化マーカー・プレースホルダ残存、`BOOTSTRAP.md` 残存、`20-project-mutable.md` 行数上限、`AGENTS.md` 同期一致
 2. **`deps`:** 依存マニフェスト（`package.json` 等）のプレリリース版混入
-3. **`boundary`:** 禁止領域参照、共有層→スライス/アプリ逆依存、共有UI→共有ドメイン依存、別スライス内部実装参照（`publicApiFiles` 配列による複数公開口対応）
+3. **`boundary`:** 禁止領域参照、共有層→スライス/アプリ逆依存、共有UI→共有ドメインおよび `boundary.sharedUiForbiddenDirs`（`shared/db` 等の非UI共有領域）依存、別スライス内部実装参照（`publicApiFiles` 配列による複数公開口対応）
 4. **`sdd`:** 各スライスの `SPEC.md` 存在・行数上限、`docs/PRODUCT_SPEC.md` 記載漏れ、単体/結合テスト存在、E2Eテスト存在（`sdd.e2eExemptSlices` でUIなしスライスのみ除外可）
 5. **`ui-catalog`:** 共有UIディレクトリ配下の部品が共有UIカタログから再エクスポートされているか
 6. **`e2e-hygiene`:** `.only()` 禁止、理由なき `.skip()` / `.fixme()` / 固定時間待機（`waitForTimeout` / `setTimeout` sleep）禁止、および `harness-allow` 件数・理由のサマリー出力

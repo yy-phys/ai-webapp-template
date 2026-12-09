@@ -243,7 +243,15 @@ function checkBoundary(config) {
   const slicePrefix = isConfigured(b.sliceDir) ? `${b.sliceDir.replace(/\/$/, "")}/` : null;
   const sharedPrefix = isConfigured(b.sharedDir) ? `${b.sharedDir.replace(/\/$/, "")}/` : null;
   const sharedUiPrefix = isConfigured(b.sharedUiDir) ? `${b.sharedUiDir.replace(/\/$/, "")}/` : null;
-  const sharedDomainPrefix = isConfigured(b.sharedDomainDir) ? `${b.sharedDomainDir.replace(/\/$/, "")}/` : null;
+  const sharedDomainNorm = isConfigured(b.sharedDomainDir) ? b.sharedDomainDir.replace(/\/$/, "") : null;
+  const sharedUiForbiddenDirs = [
+    ...new Set(
+      (Array.isArray(b.sharedUiForbiddenDirs) ? b.sharedUiForbiddenDirs : [])
+        .filter(isConfigured)
+        .map((d) => d.replace(/\/$/, ""))
+        .filter((d) => d !== sharedDomainNorm)
+    ),
+  ];
   const appPrefix = isConfigured(b.appDir) ? `${b.appDir.replace(/\/$/, "")}/` : null;
   const rawPublicApis = Array.isArray(b.publicApiFiles)
     ? b.publicApiFiles.filter(isConfigured)
@@ -347,9 +355,17 @@ function checkBoundary(config) {
         }
       }
 
-      if (!problem && isSharedUi && sharedDomainPrefix && target.startsWith(sharedDomainPrefix)) {
+      if (!problem && isSharedUi && sharedDomainNorm && (target === sharedDomainNorm || target.startsWith(`${sharedDomainNorm}/`))) {
         problem = `共有UI (${b.sharedUiDir}) は共有ドメイン (${b.sharedDomainDir}) へ直接依存できません (${specifier})`;
         fix = `UIプリミティブは純粋なProps受け取りに留め、ドメイン値の変換は呼び出し側スライスで行ってください`;
+      }
+
+      if (!problem && isSharedUi && sharedUiForbiddenDirs.length > 0) {
+        const hitDir = sharedUiForbiddenDirs.find((d) => target === d || target.startsWith(`${d}/`));
+        if (hitDir) {
+          problem = `共有UI (${b.sharedUiDir}) は非UI共有領域 (${hitDir}) へ直接依存できません (${specifier})`;
+          fix = `UIプリミティブからDB/サーバー共有領域への参照を削除し、必要な値はProps経由で受け取ってください`;
+        }
       }
 
       const toSlice = getSliceName(target);
