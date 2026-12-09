@@ -302,6 +302,13 @@ test("sync-ai-rules: detects uninitialized markers/placeholders and syncs AGENTS
 
     const checkRes = runNode(SYNC_AI_RULES, dir, ["--check"]);
     assert.equal(checkRes.status, 0, checkRes.stderr);
+
+    // Exceeding 50-line mutable limit must fail
+    const overLines = ["# Notes", ...Array.from({ length: 50 }, (_, i) => `- item ${i + 1}`)].join("\n") + "\n";
+    fs.writeFileSync(path.join(dir, ".ai-rules/20-project-mutable.md"), overLines, "utf8");
+    const overRes = runNode(SYNC_AI_RULES, dir, ["--check"]);
+    assert.equal(overRes.status, 1);
+    assert.match(overRes.stderr, /exceeds 50 lines/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

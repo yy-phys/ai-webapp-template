@@ -6,7 +6,7 @@
 
 1. **Phase 1: Stop Check（着手前判定）**
    - `AGENTS.md` 第4章の停止条件・事前承認対象に該当するか確認する。該当する場合は実装せず「Section 5: Stop Report」を出力して待機する。
-   - **Project Configuration・現場拡張ハーネス（`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml`・`scripts/project-checks/*`）の変更が必要な場合:** 着手前に **変更理由・影響範囲・ロールバック方針** を提示して人間の合意を得てから更新し、必要に応じて `node scripts/sync-ai-rules.mjs` で同期する。
+   - **Project Configuration・現場拡張ハーネス（`10`・`harness.config.json`・`ci.yml`・`scripts/project-checks/*`）の変更:** `AGENTS.md` 第1章に従い着手前に理由・影響・ロールバック方針を合意してから更新する。
 2. **Phase 2: Read-before-Write（事前調査）**
    - `AGENTS.md`、`docs/PRODUCT_SPEC.md`、対象または類似スライス1つ（`SPEC.md`・実装・単体/E2Eテスト）、および `10` 指定の共有UIカタログ・トークン定義を読み込む。
    - 3スライス以上で重複する純粋ドメイン補助が見つかった場合は、Rule of Three に従い共有領域への昇格を検討する。
@@ -23,12 +23,8 @@
    - 検出された `harness-allow` は不要なものを削除し、残存分は完了報告へ必ず明記する。
    - E2Eを実行できない環境制約がある場合は完了扱いにせず「Section 5: Stop Report」で報告する。
 6. **Phase 6: Learning Sync（振り返り＆自動記録・ハーネス昇格ゲート）**
-   - タスク中に **想定外のエラー・タイムアウト・Flaky・リトライ・ツール/FW/バージョン固有の仕様罠・回避策** が1回でも発生した場合、素通りせず `AGENTS.md` 第5章の進化サイクルで判定する。
-     - 初回遭遇の再現性ある罠・回避策 → `.ai-rules/20-project-mutable.md` へ 1〜3 行で自動追記（80行以内）し、`node scripts/sync-ai-rules.mjs` と `--check` を実行する。
-     - 2回以上再発する罠／機械検証できる規約 → Linter または `harness.config.json` の `customChecks`（`scripts/project-checks/`）への昇格を完了報告で提案し、合意実装後に該当メモを `20` から卒業（削除）させる。
-     - 確定設定・コマンドの変更 → Project Configuration（`10` / `harness.config.json`）へ合意反映する。
-     - テンプレート自体の普遍的な改善提案に気づいた場合 → 完了報告へ任意で1〜2行添える（`20` へは書かない）。
-     - 単発の実装ミス → 記録しない。
+   - タスク中に想定外のエラー・タイムアウト・Flaky・リトライ・ツール/FW仕様罠・回避策が1回でも発生した場合、素通りせず `AGENTS.md` 第5章の進化サイクルに従い判定・反映する（`20-project-mutable.md` 更新時は `node scripts/sync-ai-rules.mjs` と `--check` を実行）。
+   - テンプレート自体の普遍的な改善提案に気づいた場合は完了報告へ任意で1〜2行添える（`20` へは書かない）。
 
 ## 2. Scaffolding Standard Requirements（初回スキャフォールディング標準要件）
 アプリ土台の初回構築時は、機能実装に入る前に以下を揃えて CI（`harness` → `verify-full`）の疎通を確認する。

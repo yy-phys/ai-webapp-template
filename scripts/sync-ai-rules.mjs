@@ -21,7 +21,7 @@ const initCheckedFiles = [
   ".github/workflows/ci.yml",
   "README.md",
 ];
-const MAX_MUTABLE_LINES = 80;
+const MAX_MUTABLE_LINES = 50;
 const INIT_MARKERS = ["<!-- INIT_REQUIRED -->", "# INIT_REQUIRED"];
 const PLACEHOLDER_REGEX = /\{\{[A-Z0-9_]+\}\}/g;
 

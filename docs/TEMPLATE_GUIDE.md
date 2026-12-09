@@ -21,7 +21,7 @@
 | `BOOTSTRAP.md` | 初回ヒアリング・構成確定・スキャフォールディング手順 | 導入用 | 初期化完了時に削除 |
 | `.ai-rules/00-core-immutable.md` | AI駆動開発コア規約（境界・検証マトリクス・Rule of Three・安全境界） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `.ai-rules/10-project-config.md` | プロジェクト固有設定（スタック・2口Public API・検証コマンド・UIガードレール） | **Project Config**（合意のうえ更新可） | 構成変更時に更新 → `AGENTS.md` 同期 |
-| `.ai-rules/20-project-mutable.md` | AI自律学習メモ（上限80行） | **Mutable** | 知見獲得時にAI更新 → `AGENTS.md` 同期 |
+| `.ai-rules/20-project-mutable.md` | AI自律学習メモ（上限50行） | **Mutable** | 知見獲得時にAI更新 → `AGENTS.md` 同期 |
 | `AGENTS.md` | `.ai-rules/{00,10,20}` から自動生成されるAI向け規範 | 自動生成物 | `node scripts/sync-ai-rules.mjs` で同期 |
 | `docs/PRODUCT_SPEC.md` | プロダクト全体地図（画面・データモデル・スライス一覧） | アプリ仕様 | 機能追加時に更新 |
 | `docs/AI_DEV_PLAYBOOK.md` | AIの標準実行手順（Phase 1〜6）・スキャフォールディング要件・報告形式 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
@@ -52,7 +52,7 @@
 
 ### 現場でハーネスを洗練させる進化サイクル
 1. **初回遭遇の罠・回避策:** タスク完了時（Phase 6）に AI が `.ai-rules/20-project-mutable.md` へ自動記録する。
-2. **再発する罠・機械化できる規約:** Linter ルールや `scripts/project-checks/*`（`customChecks`）へ昇格させ、該当メモを `20-project-mutable.md` から削除（卒業）する。これにより 80 行上限を「制限」ではなく「機械化を促す圧力」として機能させる。
+2. **再発する罠・機械化できる規約:** Linter ルールや `scripts/project-checks/*`（`customChecks`）へ昇格させ、該当メモを `20-project-mutable.md` から削除（卒業）する。これにより 50 行上限を「制限」ではなく「機械化を促す圧力」として機能させる。
 
 ### ハーネスでは保証しない項目（テスト・AIレビュー・人間判断の責務）
 - 仕様の業務的な正しさ・網羅性
