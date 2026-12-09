@@ -252,7 +252,8 @@ function checkBoundary(config) {
         .filter((d) => d !== sharedDomainNorm)
     ),
   ];
-  const appPrefix = isConfigured(b.appDir) ? `${b.appDir.replace(/\/$/, "")}/` : null;
+  const appNorm = isConfigured(b.appDir) ? b.appDir.replace(/\/$/, "") : null;
+  const matchesApp = (target) => Boolean(appNorm && (target === appNorm || target.startsWith(`${appNorm}/`)));
   const rawPublicApis = Array.isArray(b.publicApiFiles)
     ? b.publicApiFiles.filter(isConfigured)
     : isConfigured(b.publicApiFile)
@@ -316,6 +317,8 @@ function checkBoundary(config) {
 
   const violations = [];
   const allows = [];
+  /** @type {Map<string, Map<string, Array<{ file: string, line: number, specifier: string, directive: { allowed: boolean, invalidReason: boolean, reason: string } }>>>} */
+  const sliceEdgeRefs = new Map();
 
   for (const fileAbs of collectFiles(srcAbs, extRegex)) {
     const relFile = toPosix(path.relative(ROOT, fileAbs));
@@ -348,11 +351,16 @@ function checkBoundary(config) {
 
       if (!problem && isShared) {
         const dependsOnSlice = slicePrefix && target.startsWith(slicePrefix);
-        const dependsOnApp = appPrefix && target.startsWith(appPrefix);
+        const dependsOnApp = matchesApp(target);
         if (dependsOnSlice || dependsOnApp) {
           problem = `共有領域 (${b.sharedDir}) はスライス/アプリ層へ依存できません (${specifier})`;
           fix = `依存方向を逆転させるか、共通型・インターフェースを共有領域へ移動してください`;
         }
+      }
+
+      if (!problem && fromSlice && matchesApp(target)) {
+        problem = `スライス '${fromSlice}' はアプリ合成層 (${b.appDir}) へ依存できません (${specifier})`;
+        fix = `アプリ層への逆依存を削除し、必要な依存は Props/引数または共有領域経由で受け取ってください`;
       }
 
       if (!problem && isSharedUi && sharedDomainNorm && (target === sharedDomainNorm || target.startsWith(`${sharedDomainNorm}/`))) {
@@ -373,6 +381,21 @@ function checkBoundary(config) {
         if (!isSlicePublicApi(target, toSlice)) {
           problem = `別スライス '${toSlice}' の内部実装 (${specifier}) を直接参照しています`;
           fix = `'${slicePrefix}${toSlice}' の Public API (${publicApiLabel}) 経由で参照するか、共通ロジックを共有領域へ移すか、軽微な重複を許容してください`;
+        } else if (fromSlice) {
+          const startLine = lineIndexAt(stripped, m.index);
+          const endLine = lineIndexAt(stripped, m.index + m[0].length - 1);
+          const directive = checkAllowDirective(rawLines, [startLine, endLine]);
+          let targetsMap = sliceEdgeRefs.get(fromSlice);
+          if (!targetsMap) {
+            targetsMap = new Map();
+            sliceEdgeRefs.set(fromSlice, targetsMap);
+          }
+          let refs = targetsMap.get(toSlice);
+          if (!refs) {
+            refs = [];
+            targetsMap.set(toSlice, refs);
+          }
+          refs.push({ file: relFile, line: startLine + 1, specifier, directive });
         }
       }
 
@@ -390,6 +413,100 @@ function checkBoundary(config) {
         } else {
           violations.push({ msg: `${relFile}:${startLine + 1}: ${problem}`, fix });
         }
+      }
+    }
+  }
+
+  // スライス間の循環依存検知（Public API 経由の相互依存を防止）
+  if (sliceEdgeRefs.size > 0) {
+    const canReach = (adjMap, start, goal) => {
+      const visited = new Set();
+      const queue = [start];
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        if (cur === goal) return true;
+        if (visited.has(cur)) continue;
+        visited.add(cur);
+        for (const next of adjMap.get(cur) ?? []) {
+          if (!visited.has(next)) queue.push(next);
+        }
+      }
+      return false;
+    };
+
+    const fullAdj = new Map();
+    const activeAdj = new Map();
+    for (const [from, targetsMap] of sliceEdgeRefs.entries()) {
+      const fullTargets = [...targetsMap.keys()].sort();
+      fullAdj.set(from, fullTargets);
+      const activeTargets = [];
+      for (const to of fullTargets) {
+        const refs = targetsMap.get(to);
+        const allAllowed = refs.every((r) => r.directive.allowed);
+        if (!allAllowed) {
+          activeTargets.push(to);
+        }
+      }
+      activeAdj.set(from, activeTargets);
+    }
+
+    // 循環を解消している harness-allow をサマリー計上、理由不足は違反計上
+    for (const [from, targetsMap] of sliceEdgeRefs.entries()) {
+      for (const [to, refs] of targetsMap.entries()) {
+        if (!canReach(fullAdj, to, from)) continue;
+        for (const ref of refs) {
+          if (ref.directive.invalidReason) {
+            violations.push({
+              msg: `${ref.file}:${ref.line}: harness-allow の理由が不足しています`,
+              fix: `\`// harness-allow: <5文字以上の具体的な理由>\` を明記してください`,
+            });
+          } else if (ref.directive.allowed) {
+            allows.push({ stage: "boundary", file: ref.file, line: ref.line, reason: ref.directive.reason });
+          }
+        }
+      }
+    }
+
+    const state = new Map();
+    const stack = [];
+    const seenCycles = new Set();
+    const nodes = [...activeAdj.keys()].sort();
+    const sharedHint = b.sharedDomainDir || b.sharedDir || "共有領域";
+
+    const dfs = (u) => {
+      state.set(u, 1);
+      stack.push(u);
+      for (const v of activeAdj.get(u) ?? []) {
+        const st = state.get(v) ?? 0;
+        if (st === 1) {
+          const cycleNodes = stack.slice(stack.indexOf(v));
+          let minIdx = 0;
+          for (let i = 1; i < cycleNodes.length; i++) {
+            if (cycleNodes[i] < cycleNodes[minIdx]) minIdx = i;
+          }
+          const canonical = [...cycleNodes.slice(minIdx), ...cycleNodes.slice(0, minIdx)];
+          const key = canonical.join("->");
+          if (!seenCycles.has(key)) {
+            seenCycles.add(key);
+            const firstRef = sliceEdgeRefs.get(u)?.get(v)?.find((r) => !r.directive.allowed);
+            const loc = firstRef ? `${firstRef.file}:${firstRef.line}: ` : "";
+            const chain = [...canonical, canonical[0]].join(" -> ");
+            violations.push({
+              msg: `${loc}スライス間の循環依存が検出されました (${chain})`,
+              fix: `共通ドメインや型を ${sharedHint} へ切り出すか、スライス間の依存方向を一方向に整理してください`,
+            });
+          }
+        } else if (st === 0 && activeAdj.has(v)) {
+          dfs(v);
+        }
+      }
+      stack.pop();
+      state.set(u, 2);
+    };
+
+    for (const node of nodes) {
+      if ((state.get(node) ?? 0) === 0) {
+        dfs(node);
       }
     }
   }
@@ -446,8 +563,10 @@ function checkSdd(config) {
       }
     }
 
-    // 2. PRODUCT_SPEC.md への登録漏れチェック
-    if (productSpecRaw && !productSpecRaw.includes(sliceName)) {
+    // 2. PRODUCT_SPEC.md への登録漏れチェック（単語境界で部分文字列の誤通過を防止）
+    const escapedSlice = sliceName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const sliceMentionRe = new RegExp(`(?<![A-Za-z0-9_-])${escapedSlice}(?![A-Za-z0-9_-])`);
+    if (productSpecRaw && !sliceMentionRe.test(productSpecRaw)) {
       violations.push({
         msg: `スライス '${sliceName}' が ${sdd.productSpecPath} に記載されていません`,
         fix: `${sdd.productSpecPath} の「機能スライス一覧（Living Index）」へ '${sliceName}' を追記してください`,

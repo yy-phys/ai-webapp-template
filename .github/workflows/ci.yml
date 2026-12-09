@@ -43,6 +43,8 @@ jobs:
       has_manifest: ${{ steps.state.outputs.has_manifest }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Detect template initialization state
         id: state
@@ -85,6 +87,33 @@ jobs:
       - name: Run check:harness
         if: steps.state.outputs.initialized == 'true'
         run: node scripts/check-harness.mjs
+
+      - name: Protect Core Rules on PR
+        if: steps.state.outputs.initialized == 'true' && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HAS_ALLOW_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'allow-core-edit') }}
+        run: |
+          if [ "$HAS_ALLOW_LABEL" = "true" ]; then
+            echo "[CI] Label 'allow-core-edit' present: skipping Core Rules modification guard."
+            exit 0
+          fi
+          core_hits="$(
+            git diff --name-only "${BASE_SHA}...HEAD" | while IFS= read -r file; do
+              case "$file" in
+                .ai-rules/00-core-immutable.md|scripts/sync-ai-rules.mjs|scripts/check-harness.mjs|scripts/check-harness.test.mjs|scripts/verify-task.mjs|scripts/verify-full.mjs|.githooks/pre-commit|docs/AI_DEV_PLAYBOOK.md)
+                  printf '%s\n' "$file"
+                  ;;
+              esac
+            done
+          )"
+          if [ -n "$core_hits" ]; then
+            echo "[CI] ERROR: Pull request modifies protected Core Rules / harness file(s):" >&2
+            printf '%s\n' "$core_hits" | sed 's/^/  - /' >&2
+            echo "  Add the 'allow-core-edit' PR label only after human review/approval to bypass." >&2
+            exit 1
+          fi
 
   verify-full:
     name: Full Verification (verify:full)

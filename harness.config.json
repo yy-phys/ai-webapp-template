@@ -39,6 +39,7 @@
   },
   "customChecks": [],
   "verify": {
+    "fullTriggerPaths": [],
     "task": [
       { "name": "harness", "cmd": "node scripts/check-harness.mjs" },
       { "name": "static", "cmd": "{{STATIC_CHECK_CMD}}" },

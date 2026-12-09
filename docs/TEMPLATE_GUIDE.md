@@ -34,7 +34,7 @@
 | `scripts/verify-task.mjs` | `harness.config.json` の `verify.task` を単一Nodeプロセスで直列実行（`<slice>` / `--changed` 自動判定対応） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/verify-full.mjs` | `harness.config.json` の `verify.full` を単一Nodeプロセスで直列実行 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `.githooks/pre-commit` | Core Rules ロック・Project Config 変更通知・`check-harness.mjs` 実行 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
-| `.github/workflows/ci.yml` | シークレットスキャン（`gitleaks`）＋ハーネス自己テスト（未初期化時も実行）＋ `check:harness` → `verify:full` CI | **Project Config**（合意のうえ更新可） | 構成変更時に更新 |
+| `.github/workflows/ci.yml` | シークレットスキャン（`gitleaks`）＋ハーネス自己テスト＋ `check:harness` ＋ PR時 Core Rules 変更保護（`allow-core-edit` ラベル時のみ許可）＋ `verify:full` CI | **Project Config**（合意のうえ更新可） | 構成変更時に更新 |
 | `README.md` | テンプレート最小案内（初期化時にアプリ説明書へ全面書き換え） | アプリ説明書 | アプリ説明書として継続更新 |
 
 ---
@@ -44,7 +44,7 @@
 ### 機械検証する項目（`scripts/check-harness.mjs`）
 1. **`rules`:** 未初期化マーカー・プレースホルダ残存、`BOOTSTRAP.md` 残存、`20-project-mutable.md` 行数上限、`AGENTS.md` 同期一致
 2. **`deps`:** 依存マニフェスト（`package.json` 等）のプレリリース版混入
-3. **`boundary`:** 禁止領域参照、共有層→スライス/アプリ逆依存、共有UI→共有ドメインおよび `boundary.sharedUiForbiddenDirs`（`shared/db` 等の非UI共有領域）依存、別スライス内部実装参照（`publicApiFiles` 配列による複数公開口対応）
+3. **`boundary`:** 禁止領域参照、共有層→スライス/アプリ逆依存、スライス→アプリ合成層（`appDir`）逆依存、共有UI→共有ドメインおよび `boundary.sharedUiForbiddenDirs`（`shared/db` 等の非UI共有領域）依存、別スライス内部実装参照（`publicApiFiles` 配列による複数公開口対応）、Public API 経由のスライス間循環依存
 4. **`sdd`:** 各スライスの `SPEC.md` 存在・行数上限、`docs/PRODUCT_SPEC.md` 記載漏れ、単体/結合テスト存在、E2Eテスト存在（`sdd.e2eExemptSlices` でUIなしスライスのみ除外可）
 5. **`ui-catalog`:** 共有UIディレクトリ配下の部品が共有UIカタログから再エクスポートされているか
 6. **`e2e-hygiene`:** `.only()` 禁止、理由なき `.skip()` / `.fixme()` / 固定時間待機（`waitForTimeout` / `setTimeout` sleep）禁止、および `harness-allow` 件数・理由のサマリー出力
@@ -72,7 +72,7 @@
 パッケージマネージャの多重ネスト（`pnpm run A && pnpm run B`）によるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。
 
 ```bash
-# 変更差分から自動判定（共有領域・認証・設定変更時は自動で verify:full へ昇格）
+# 変更差分から自動判定（共有領域・認証・設定・verify.fullTriggerPaths 変更時は自動で verify:full へ昇格）
 node scripts/verify-task.mjs --changed
 
 # 特定ブランチ差分を含めて自動判定（PR前など）

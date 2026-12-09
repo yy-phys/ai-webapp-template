@@ -221,6 +221,43 @@ test("boundary: enforces forbidden targets, shared isolation, sharedUiForbiddenD
   }
 });
 
+test("boundary: blocks slice -> appDir reverse dependency and cross-slice circular dependencies", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "src/app/index.ts": "export const shell = 1;\n",
+    "src/app/router.ts": "export const router = 1;\n",
+    "src/features/alpha/index.ts": 'import { b } from "../beta";\nexport const a = b;\n',
+    "src/features/beta/index.ts": 'import { a } from "../alpha";\nexport const b = a;\n',
+    "src/features/gamma/index.ts": 'import { shell } from "@/app";\nimport { router } from "../../app/router";\nexport const g = [shell, router];\n',
+  });
+  try {
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /スライス 'gamma' はアプリ合成層 \(src\/app\) へ依存できません/);
+    assert.match(failRes.stderr, /スライス間の循環依存が検出されました \(alpha -> beta -> alpha\)/);
+
+    // Removing app reverse dependency and allowing cycle edge with valid reason should pass + report summary
+    fs.writeFileSync(path.join(dir, "src/features/gamma/index.ts"), 'import { a } from "../alpha";\nexport const g = a;\n', "utf8");
+    fs.writeFileSync(
+      path.join(dir, "src/features/beta/index.ts"),
+      'import { a } from "../alpha"; // harness-allow: イベント連携移行中の暫定循環\nexport const b = a;\n',
+      "utf8"
+    );
+    const allowRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(allowRes.status, 0, allowRes.stderr);
+    assert.match(allowRes.stdout, /\[INFO\] harness-allow 検出 \(1件\)/);
+    assert.match(allowRes.stdout, /イベント連携移行中の暫定循環/);
+
+    // Acyclic 3-slice chain (gamma -> alpha -> beta) without allow should pass cleanly
+    fs.writeFileSync(path.join(dir, "src/features/beta/index.ts"), "export const b = 1;\n", "utf8");
+    const dagRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(dagRes.status, 0, dagRes.stderr);
+    assert.doesNotMatch(dagRes.stdout, /harness-allow 検出/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("sdd: validates SPEC.md, PRODUCT_SPEC.md, tests, and e2eExemptSlices", () => {
   const dir = createWorkspace({
     "harness.config.json": JSON.stringify(baseConfig({ sdd: { e2eExemptSlices: ["calc-core"] } })),
@@ -240,6 +277,17 @@ test("sdd: validates SPEC.md, PRODUCT_SPEC.md, tests, and e2eExemptSlices", () =
     const failRes = runNode(CHECK_HARNESS, dir, ["--only=sdd"]);
     assert.equal(failRes.status, 1);
     assert.match(failRes.stderr, /src\/features\/ui-slice に実ブラウザE2Eテストがありません/);
+
+    // Substring in unrelated word (e.g. 'author' for slice 'auth') must not satisfy PRODUCT_SPEC check
+    fs.writeFileSync(path.join(dir, "docs/PRODUCT_SPEC.md"), "# Product\n- ui-slice\n- calc-core\n- author profile\n", "utf8");
+    fs.writeFileSync(path.join(dir, "src/features/ui-slice/ui.e2e.ts"), "export {};\n", "utf8");
+    fs.mkdirSync(path.join(dir, "src/features/auth"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "src/features/auth/SPEC.md"), "# Feature: auth\n- login\n", "utf8");
+    fs.writeFileSync(path.join(dir, "src/features/auth/auth.test.ts"), "export {};\n", "utf8");
+    fs.writeFileSync(path.join(dir, "src/features/auth/auth.e2e.ts"), "export {};\n", "utf8");
+    const subFailRes = runNode(CHECK_HARNESS, dir, ["--only=sdd"]);
+    assert.equal(subFailRes.status, 1);
+    assert.match(subFailRes.stderr, /スライス 'auth' が docs\/PRODUCT_SPEC\.md に記載されていません/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
