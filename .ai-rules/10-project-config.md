@@ -28,15 +28,10 @@
 - **テスト環境分離・デバッグ（テスト用DB・ローカルサーバ自動起動・トレース保存・10スライス超時の並列化方針）:** {{E2E_ENV_ISOLATION_AND_TRACE_POLICY}}
 
 ## 検証コマンド（単一Nodeプロセス直列ランナー）
+- 各ステップの実コマンド定義は `harness.config.json` の `verify` を唯一の真実とする（実行内容の確認は `--dry-run`）。
 - `check:harness`: `node scripts/check-harness.mjs`（部分再実行: `--only=<stage>`、全件: `--all`）
-- `verify:task`: `node scripts/verify-task.mjs [slice | --changed]`（`harness.config.json` の `verify.task` を直列実行。`--changed` は `git diff` から変更スライスを自動特定し、共有領域・認証・設定変更時は自動で `verify:full` へ昇格）
-  - 静的検証: `{{STATIC_CHECK_CMD}}`
-  - スライス単体/結合: `{{SLICE_UNIT_TEST_CMD}}`
-  - スライスE2E＋スモーク: `{{SLICE_E2E_AND_SMOKE_CMD}}`
-- `verify:full`: `node scripts/verify-full.mjs`（`harness.config.json` の `verify.full` を直列実行）
-  - 全単体/結合: `{{FULL_UNIT_TEST_CMD}}`
-  - 全E2E: `{{FULL_E2E_CMD}}`
-  - モダンWeb監査: `{{AUDIT_MODERN_WEB_CMD}}`
+- `verify:task`: `node scripts/verify-task.mjs [slice | --changed]`（`--changed` は `git diff` から変更スライスを自動特定し、共有領域・認証・設定変更時は自動で `verify:full` へ昇格）
+- `verify:full`: `node scripts/verify-full.mjs`
 
 ## 運用・安全境界
 - **事前承認が必要な操作:** {{PRE_APPROVAL_OPERATIONS}}
