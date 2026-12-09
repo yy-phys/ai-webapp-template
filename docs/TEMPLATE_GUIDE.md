@@ -48,7 +48,7 @@
 4. **`sdd`:** 各スライスの `SPEC.md` 存在・行数上限、`docs/PRODUCT_SPEC.md` 記載漏れ、単体/結合テスト存在、E2Eテスト存在（`sdd.e2eExemptSlices` でUIなしスライスのみ除外可）
 5. **`ui-catalog`:** 共有UIディレクトリ配下の部品が共有UIカタログから再エクスポートされているか
 6. **`e2e-hygiene`:** `.only()` 禁止、理由なき `.skip()` / `.fixme()` / 固定時間待機（`waitForTimeout` / `setTimeout` sleep）禁止、および `harness-allow` 件数・理由のサマリー出力
-7. **`custom`（現場拡張スロット）:** `harness.config.json` の `customChecks`（例：`[{ "name": "auth-guard", "cmd": "node scripts/project-checks/auth-guard.mjs" }]`）を順次実行。コアの保護を緩めることなく、現場固有の規約・再発した罠を機械検証へ昇格できる。
+7. **`custom`（現場拡張スロット）:** `harness.config.json` の `customChecks`（例：`[{ "name": "auth-guard", "cmd": "node scripts/project-checks/auth-guard.mjs" }]`）を順次実行。コアの保護を緩めることなく、現場固有の規約（クライアントコードから `server.ts` への誤参照検知など）や再発した罠を機械検証へ昇格できる。
 
 ### 現場でハーネスを洗練させる進化サイクル
 1. **初回遭遇の罠・回避策:** タスク完了時（Phase 6）に AI が `.ai-rules/20-project-mutable.md` へ自動記録する。
