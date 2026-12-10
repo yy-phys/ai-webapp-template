@@ -817,14 +817,30 @@ function checkSdd(config) {
   const unitRe = new RegExp(sdd.unitTestRegex ?? "\\.(test|spec)\\.(ts|tsx|js|jsx)$");
   const e2eRe = new RegExp(sdd.e2eTestRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
   const e2eExemptSlices = new Set(Array.isArray(sdd.e2eExemptSlices) ? sdd.e2eExemptSlices : []);
-  const productSpecPath = path.join(ROOT, sdd.productSpecPath ?? "docs/PRODUCT_SPEC.md");
-  const productSpecRaw = fs.existsSync(productSpecPath) ? fs.readFileSync(productSpecPath, "utf8") : "";
+  const productSpecRel = sdd.productSpecPath ?? "docs/PRODUCT_SPEC.md";
+  const checkProductSpec = isConfigured(productSpecRel);
+  const productSpecPath = checkProductSpec ? path.join(ROOT, productSpecRel) : null;
+  const productSpecExists = Boolean(productSpecPath && fs.existsSync(productSpecPath));
+  const productSpecRaw = productSpecExists && productSpecPath ? fs.readFileSync(productSpecPath, "utf8") : "";
+  const productSpecReady = productSpecRaw.trim().length > 0;
 
   const sliceEntries = fs
     .readdirSync(sliceAbs, { withFileTypes: true })
     .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_"));
 
   const violations = [];
+
+  if (checkProductSpec && !productSpecExists) {
+    violations.push({
+      msg: `${productSpecRel} が存在しません`,
+      fix: `プロダクト全体仕様 (${productSpecRel}) を作成し、機能スライス一覧を記載してください`,
+    });
+  } else if (checkProductSpec && !productSpecReady) {
+    violations.push({
+      msg: `${productSpecRel} が空です`,
+      fix: `${productSpecRel} にプロダクト概要と機能スライス一覧を記載してください`,
+    });
+  }
 
   for (const entry of sliceEntries) {
     const sliceName = entry.name;
@@ -850,13 +866,15 @@ function checkSdd(config) {
     }
 
     // 2. PRODUCT_SPEC.md への登録漏れチェック（単語境界で部分文字列の誤通過を防止）
-    const escapedSlice = sliceName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const sliceMentionRe = new RegExp(`(?<![A-Za-z0-9_-])${escapedSlice}(?![A-Za-z0-9_-])`);
-    if (productSpecRaw && !sliceMentionRe.test(productSpecRaw)) {
-      violations.push({
-        msg: `スライス '${sliceName}' が ${sdd.productSpecPath} に記載されていません`,
-        fix: `${sdd.productSpecPath} の「機能スライス一覧（Living Index）」へ '${sliceName}' を追記してください`,
-      });
+    if (checkProductSpec && productSpecReady) {
+      const escapedSlice = sliceName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const sliceMentionRe = new RegExp(`(?<![A-Za-z0-9_-])${escapedSlice}(?![A-Za-z0-9_-])`);
+      if (!sliceMentionRe.test(productSpecRaw)) {
+        violations.push({
+          msg: `スライス '${sliceName}' が ${productSpecRel} に記載されていません`,
+          fix: `${productSpecRel} の「機能スライス一覧（Living Index）」へ '${sliceName}' を追記してください`,
+        });
+      }
     }
 
     // 3. テストファイル存在チェック
@@ -904,9 +922,23 @@ function checkUiCatalog(config) {
   }
 
   const catalogRaw = stripCommentsPreserveLines(fs.readFileSync(catalogAbs, "utf8"));
+  const catalogDirAbs = path.dirname(catalogAbs);
   const exts = config.sourceExtensions ?? [".ts", ".tsx", ".js", ".jsx"];
   const extRegex = new RegExp(`(${exts.map((e) => e.replace(".", "\\.")).join("|")})$`);
   const ignoreRe = new RegExp(ui.ignoreRegex ?? "(index\\.|\\.(test|spec|e2e|stories)\\.|\\.d\\.ts$)");
+
+  const stripExt = (p) => p.replace(extRegex, "").replace(/\/$/, "");
+  const reExportRe =
+    /\bexport\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s+from\s+["']([^"']+)["']/g;
+  /** @type {Set<string>} */
+  const exportedTargets = new Set();
+  let m;
+  while ((m = reExportRe.exec(catalogRaw)) !== null) {
+    const specifier = m[1];
+    if (!specifier || !specifier.startsWith(".")) continue;
+    const resolved = toPosix(path.resolve(catalogDirAbs, specifier));
+    exportedTargets.add(stripExt(resolved));
+  }
 
   const violations = [];
   for (const entry of fs.readdirSync(dirAbs, { withFileTypes: true })) {
@@ -914,23 +946,29 @@ function checkUiCatalog(config) {
     if (entry.isDirectory()) {
       const folderName = entry.name;
       if (folderName.startsWith(".") || folderName.startsWith("_")) continue;
-      const escapedFolder = folderName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const folderExportRe = new RegExp(`(["'])(?:\\./|[^"']*/)${escapedFolder}(?:/[^"']*)?\\1`);
-      if (!folderExportRe.test(catalogRaw)) {
+      const folderAbs = toPosix(path.resolve(dirAbs, folderName));
+      const isExported =
+        exportedTargets.has(folderAbs) ||
+        [...exportedTargets].some((t) => t.startsWith(`${folderAbs}/`));
+      if (!isExported) {
+        const relSpec = toPosix(path.relative(catalogDirAbs, path.resolve(dirAbs, folderName)));
+        const importHint = relSpec.startsWith(".") ? relSpec : `./${relSpec}`;
         violations.push({
           msg: `共有UI '${ui.dir}/${folderName}' が ${ui.catalogFile} からエクスポートされていません`,
-          fix: `${ui.catalogFile} に \`export * from "./${folderName}";\` 等を追加してカタログを同期してください`,
+          fix: `${ui.catalogFile} に \`export * from "${importHint}";\` 等を追加してカタログを同期してください`,
         });
       }
       continue;
     }
     if (!extRegex.test(entry.name) || ignoreRe.test(entry.name)) continue;
     const base = entry.name.replace(extRegex, "");
-    const exportRe = new RegExp(`["']\\./${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\.[^"']+)?["']`);
-    if (!exportRe.test(catalogRaw)) {
+    const fileBaseAbs = toPosix(path.resolve(dirAbs, base));
+    if (!exportedTargets.has(fileBaseAbs)) {
+      const relSpec = toPosix(path.relative(catalogDirAbs, path.resolve(dirAbs, base)));
+      const importHint = relSpec.startsWith(".") ? relSpec : `./${relSpec}`;
       violations.push({
         msg: `共有UI '${ui.dir}/${entry.name}' が ${ui.catalogFile} からエクスポートされていません`,
-        fix: `${ui.catalogFile} に \`export * from "./${base}";\` を追加してカタログを同期してください`,
+        fix: `${ui.catalogFile} に \`export * from "${importHint}";\` を追加してカタログを同期してください`,
       });
     }
   }

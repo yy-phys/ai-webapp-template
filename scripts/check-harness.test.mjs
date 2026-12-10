@@ -782,3 +782,172 @@ test("boundary: resolves multiple aliases with longest-prefix priority and exact
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ui-catalog: rejects dotted-suffix false match and import-only, supports parent catalog paths", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "src/shared/ui/index.ts": [
+      'import { Button } from "./Button";',
+      'export * from "./Button.styles";',
+      "void Button;",
+    ].join("\n"),
+    "src/shared/ui/Button.tsx": "export const Button = () => null;\n",
+    "src/shared/ui/Button.styles.tsx": "export const buttonClass = 'btn';\n",
+  });
+  const dirParent = createWorkspace({
+    "harness.config.json": JSON.stringify(
+      baseConfig({
+        uiCatalog: {
+          dir: "src/shared/ui/components",
+          catalogFile: "src/shared/ui/index.ts",
+        },
+      })
+    ),
+    "src/shared/ui/index.ts": [
+      'export { Button } from "./components/Button.js";',
+      'export * from "./components/Modal";',
+    ].join("\n"),
+    "src/shared/ui/components/Button.tsx": "export const Button = () => null;\n",
+    "src/shared/ui/components/Modal/index.ts": "export const Modal = () => null;\n",
+  });
+  try {
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=ui-catalog"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /共有UI 'src\/shared\/ui\/Button\.tsx'/);
+
+    fs.writeFileSync(
+      path.join(dir, "src/shared/ui/index.ts"),
+      'export { Button } from "./Button.js";\nexport * from "./Button.styles";\n',
+      "utf8"
+    );
+    const passRes = runNode(CHECK_HARNESS, dir, ["--only=ui-catalog"]);
+    assert.equal(passRes.status, 0, passRes.stderr);
+
+    const parentPassRes = runNode(CHECK_HARNESS, dirParent, ["--only=ui-catalog"]);
+    assert.equal(parentPassRes.status, 0, parentPassRes.stderr);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dirParent, { recursive: true, force: true });
+  }
+});
+
+test("sdd: fails explicitly when PRODUCT_SPEC.md is missing or empty", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "src/features/alpha/SPEC.md": "# Feature: alpha\n- ok\n",
+    "src/features/alpha/alpha.test.ts": "export {};\n",
+    "src/features/alpha/alpha.e2e.ts": "export {};\n",
+  });
+  try {
+    const missingRes = runNode(CHECK_HARNESS, dir, ["--only=sdd"]);
+    assert.equal(missingRes.status, 1);
+    assert.match(missingRes.stderr, /docs\/PRODUCT_SPEC\.md が存在しません/);
+
+    fs.mkdirSync(path.join(dir, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "docs/PRODUCT_SPEC.md"), "   \n\n", "utf8");
+    const emptyRes = runNode(CHECK_HARNESS, dir, ["--only=sdd"]);
+    assert.equal(emptyRes.status, 1);
+    assert.match(emptyRes.stderr, /docs\/PRODUCT_SPEC\.md が空です/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("pre-commit: blocks renaming protected Core Rules files even when diff.renames is enabled", () => {
+  const repoRoot = path.resolve(SCRIPT_DIR, "..");
+  const dir = createWorkspace({
+    ".ai-rules/00-core-immutable.md": "# Core\n- rule\n",
+    ".ai-rules/10-project-config.md": "# Config\n- stack\n",
+    ".ai-rules/20-project-mutable.md": "# Mutable\n- note\n",
+    "docs/PRODUCT_SPEC.md": "# Product\n- overview\n",
+    "docs/AI_DEV_PLAYBOOK.md": "# Playbook\n",
+    "harness.config.json": JSON.stringify(baseConfig()),
+    ".github/workflows/ci.yml": "name: CI\n",
+    "README.md": "# App\n",
+  });
+  try {
+    fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+    fs.mkdirSync(path.join(dir, ".githooks"), { recursive: true });
+    for (const name of ["check-harness.mjs", "sync-ai-rules.mjs"]) {
+      fs.copyFileSync(path.join(SCRIPT_DIR, name), path.join(dir, "scripts", name));
+    }
+    const hookDst = path.join(dir, ".githooks/pre-commit");
+    fs.copyFileSync(path.join(repoRoot, ".githooks/pre-commit"), hookDst);
+    fs.chmodSync(hookDst, 0o755);
+    assert.equal(runNode(path.join(dir, "scripts/sync-ai-rules.mjs"), dir).status, 0);
+
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? ""}` },
+      });
+
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    assert.equal(git(["config", "core.hooksPath", ".githooks"]).status, 0);
+    assert.equal(git(["config", "diff.renames", "true"]).status, 0);
+    assert.equal(git(["add", "-A"]).status, 0);
+    assert.equal(git(["commit", "-m", "initial"]).status, 0);
+
+    assert.equal(git(["mv", "docs/AI_DEV_PLAYBOOK.md", "docs/MOVED_PLAYBOOK.md"]).status, 0);
+    const renameCommit = git(["commit", "-m", "chore: try rename core file"]);
+    assert.equal(renameCommit.status, 1);
+    assert.match(renameCommit.stderr, /Direct modification of Core Rules \/ harness file\(s\) is blocked/);
+    assert.match(renameCommit.stderr, /docs\/AI_DEV_PLAYBOOK\.md/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("template integrity: harness.config.json, pre-commit syntax, and Core Rules protection lists stay in sync", () => {
+  const repoRoot = path.resolve(SCRIPT_DIR, "..");
+
+  // 1. Real harness.config.json must be valid JSON with expected structure
+  const rawConfig = fs.readFileSync(path.join(repoRoot, "harness.config.json"), "utf8");
+  const parsedConfig = JSON.parse(rawConfig);
+  assert.ok(Array.isArray(parsedConfig.verify?.task) && parsedConfig.verify.task.length > 0);
+  assert.ok(Array.isArray(parsedConfig.verify?.full) && parsedConfig.verify.full.length > 0);
+  const bootstrapExists = fs.existsSync(path.join(repoRoot, "BOOTSTRAP.md"));
+  assert.equal(Boolean(parsedConfig._initRequired), bootstrapExists);
+
+  // 2. .githooks/pre-commit must pass POSIX shell syntax check
+  const hookPath = path.join(repoRoot, ".githooks/pre-commit");
+  const shCheck = spawnSync("sh", ["-n", hookPath], { encoding: "utf8" });
+  assert.equal(shCheck.status, 0, shCheck.stderr);
+
+  // 3. Core Rules protected file lists must match across 00-core-immutable.md, pre-commit, ci.yml (and BOOTSTRAP.md if present)
+  const extractPipeCase = (filePath) => {
+    const text = fs.readFileSync(filePath, "utf8");
+    const m = text.match(/^\s*(\.ai-rules\/00-core-immutable\.md(?:\|[^\s)]+)+)\)\s*$/m);
+    assert.ok(m, `Could not find Core Rules case list in ${filePath}`);
+    return m[1].split("|").sort();
+  };
+  const extractBackticksOnLine = (filePath, markerRe, exclude = []) => {
+    const line = fs
+      .readFileSync(filePath, "utf8")
+      .split(/\r?\n/)
+      .find((l) => markerRe.test(l));
+    assert.ok(line, `Could not find line matching ${markerRe} in ${filePath}`);
+    const excludeSet = new Set(exclude);
+    return [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]).filter((p) => !excludeSet.has(p)).sort();
+  };
+
+  const preCommitList = extractPipeCase(hookPath);
+  const ciList = extractPipeCase(path.join(repoRoot, ".github/workflows/ci.yml"));
+  const coreDocList = extractBackticksOnLine(
+    path.join(repoRoot, ".ai-rules/00-core-immutable.md"),
+    /対象:.*\.ai-rules\/00-core-immutable\.md/,
+    ["AGENTS.md"]
+  );
+
+  assert.deepEqual(ciList, preCommitList, "ci.yml Core Rules list must match .githooks/pre-commit");
+  assert.deepEqual(coreDocList, preCommitList, "00-core-immutable.md Core Rules list must match .githooks/pre-commit");
+
+  if (bootstrapExists) {
+    const bootstrapList = extractBackticksOnLine(
+      path.join(repoRoot, "BOOTSTRAP.md"),
+      /編集禁止（Core Rules）:/
+    );
+    assert.deepEqual(bootstrapList, preCommitList, "BOOTSTRAP.md Core Rules list must match .githooks/pre-commit");
+  }
+});

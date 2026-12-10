@@ -41,6 +41,7 @@ git push -u origin main
 ---
 
 ## テンプレート保守・詳細ドキュメント
+- 動作前提: Node.js 20+ および POSIX シェル環境（macOS / Linux / WSL / Git Bash）
 - 設計思想・ファイル構成・ハーネス仕様・保守手順: [docs/TEMPLATE_GUIDE.md](docs/TEMPLATE_GUIDE.md)
 - AI開発の標準実行手順: [docs/AI_DEV_PLAYBOOK.md](docs/AI_DEV_PLAYBOOK.md)
 - ハーネス自己テスト実行: `node --test scripts/check-harness.test.mjs`

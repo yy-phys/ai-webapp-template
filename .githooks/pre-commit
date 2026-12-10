@@ -28,7 +28,7 @@ fi
 # 4. Core Rules（原則不変）の変更ロック検査（HEADが存在する2回目以降のコミットで有効）
 if git rev-parse --verify HEAD >/dev/null 2>&1; then
   core_hits="$(
-    git diff --cached --name-only | while IFS= read -r file; do
+    git diff --cached --no-renames --name-only | while IFS= read -r file; do
       case "$file" in
         .ai-rules/00-core-immutable.md|scripts/sync-ai-rules.mjs|scripts/check-harness.mjs|scripts/check-harness.test.mjs|scripts/verify-task.mjs|scripts/verify-full.mjs|.githooks/pre-commit|docs/AI_DEV_PLAYBOOK.md)
           printf '%s\n' "$file"
@@ -48,7 +48,7 @@ fi
 
 # 5. Project Configuration・現場拡張ハーネス（合意のうえ更新可）の変更検知・可視化（ブロックはしない）
 config_hits="$(
-  git diff --cached --name-only | while IFS= read -r file; do
+  git diff --cached --no-renames --name-only | while IFS= read -r file; do
     case "$file" in
       .ai-rules/10-project-config.md|harness.config.json|.github/workflows/ci.yml|scripts/project-checks/*)
         printf '%s\n' "$file"
@@ -64,4 +64,9 @@ if [ -n "$config_hits" ]; then
 fi
 
 # 6. 軽量ハーネス一括チェック（ルール同期・依存・境界・SDD・UIカタログ・E2E衛生）
+if ! command -v node >/dev/null 2>&1; then
+  echo "[pre-commit] ERROR: 'node' command not found in PATH." >&2
+  echo "  Install Node.js 20+ and ensure it is available in non-interactive shells (e.g. nvm/fnm/volta or GUI Git client PATH)." >&2
+  exit 1
+fi
 node scripts/check-harness.mjs

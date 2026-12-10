@@ -6,7 +6,7 @@
 
 ## 1. 設計思想と適用範囲（Sweet Spot）
 
-- **フレームワーク非依存（JS/TS標準対応メタテンプレート）:** Next.js / Vite+React / Remix / SvelteKit / Astro / Nuxt 等の特定フレームワークへ固定せず、要件に応じて技術選定したうえで同一の品質ガードレール（軽量SDD・Vertical Slice境界・Web標準ファースト・実ブラウザE2E・単一ランナー検証）を適用します。標準ビルトイン検査（`deps`・`boundary`・`ui-catalog`・`e2e-hygiene`）は JS/TS エコシステムを標準対象とし、他言語やプロジェクト固有要件は `customChecks` で拡張します（ローカルの `.githooks/pre-commit` は macOS / Linux / WSL / Git Bash 等の POSIX シェル環境を前提とします）。
+- **フレームワーク非依存（JS/TS標準対応メタテンプレート）:** Next.js / Vite+React / Remix / SvelteKit / Astro / Nuxt 等の特定フレームワークへ固定せず、要件に応じて技術選定したうえで同一の品質ガードレール（軽量SDD・Vertical Slice境界・Web標準ファースト・実ブラウザE2E・単一ランナー検証）を適用します。標準ビルトイン検査（`deps`・`boundary`・`ui-catalog`・`e2e-hygiene`）は JS/TS エコシステムを標準対象とし、他言語やプロジェクト固有要件は `customChecks` で拡張します（ハーネス・検証ランナーは Node.js 20+、ローカルの `.githooks/pre-commit` は macOS / Linux / WSL / Git Bash 等の POSIX シェル環境を前提とします）。
 - **実証済みの適用規模:** 個人開発〜小規模フルスタック Web アプリ（目安 **〜8スライス程度**）で、2スライス目以降の立ち上がり速度・一貫性・不具合検出力が最も高く機能します。
 - **中規模化・拡張時の注意点:**
   - **10スライス超:** ローカル単一ワーカーの全件E2E（`verify:full`）が線形に重くなるため、日常は `verify:task <slice>` を徹底し、CIではテストの並列化・シャーディングを検討してください。
@@ -72,7 +72,7 @@
 パッケージマネージャの多重ネスト（`pnpm run A && pnpm run B`）によるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。
 
 ```bash
-# 変更差分から自動判定（共有領域・認証関連パス・ロックファイル・主要ルート設定・scripts/project-checks/・verify.fullTriggerPaths 変更時は自動で verify:full へ昇格）
+# 変更差分から自動判定（共有領域・認証関連パス・ロックファイル・主要ルート設定・scripts/project-checks/・verify.fullTriggerPaths〔ファイルまたはディレクトリの前方一致パス指定・glob非対応〕変更時は自動で verify:full へ昇格）
 node scripts/verify-task.mjs --changed
 
 # 特定ブランチ差分を含めて自動判定（PR前など）

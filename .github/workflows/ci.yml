@@ -101,7 +101,7 @@ jobs:
             exit 0
           fi
           core_hits="$(
-            git diff --name-only "${BASE_SHA}...HEAD" | while IFS= read -r file; do
+            git diff --no-renames --name-only "${BASE_SHA}...HEAD" | while IFS= read -r file; do
               case "$file" in
                 .ai-rules/00-core-immutable.md|scripts/sync-ai-rules.mjs|scripts/check-harness.mjs|scripts/check-harness.test.mjs|scripts/verify-task.mjs|scripts/verify-full.mjs|.githooks/pre-commit|docs/AI_DEV_PLAYBOOK.md)
                   printf '%s\n' "$file"

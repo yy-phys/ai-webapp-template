@@ -1,6 +1,6 @@
 # プロジェクト初回ブートストラップ手順（完了時に本ファイルを削除）
 
-このリポジトリはフレームワーク非依存（JS/TS標準対応）の Web アプリ開発テンプレートから作成されました（補助スクリプト用に Node.js および POSIX シェル環境〔macOS / Linux / WSL / Git Bash〕を利用）。
+このリポジトリはフレームワーク非依存（JS/TS標準対応）の Web アプリ開発テンプレートから作成されました（補助スクリプト用に Node.js 20+ および POSIX シェル環境〔macOS / Linux / WSL / Git Bash〕を利用）。
 以下の手順で **初期設定 → 基盤初期化 → アプリ土台スキャフォールディング** までを一貫して進め、完了時に本ファイル（`BOOTSTRAP.md`）を削除してください。
 
 > **このフェーズでの編集権限と冪等性原則**
@@ -22,7 +22,7 @@
   - ディレクトリ・境界（スライス配置先、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ、共有UIから遮断する非UI共有領域 `boundary.sharedUiForbiddenDirs`）
   - Web標準・UIガードレール（Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、Web標準ガイド／監査ツール〔推奨デフォルト: `modern-web-guidance`・`audit:modern-web`、閉域・不要時は `該当なし` / `null`〕、基礎HTML要素禁止・トークン強制Linter）
   - テスト・E2E構成（単体/結合・実ブラウザE2Eツール、E2E共通監視ヘルパー、`sdd.e2eExemptSlices`、テスト環境分離）
-  - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む〕、共有層・認証・主要設定ファイル以外に追加で `verify:full` へ昇格させる `verify.fullTriggerPaths`）
+  - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む〕、共有層・認証・主要設定ファイル以外に追加で `verify:full` へ昇格させる `verify.fullTriggerPaths`〔ファイルまたはディレクトリの前方一致パス指定・glob非対応〕）
   - CI設定・エージェント入口（Nodeバージョン、マニフェスト、インストール・E2Eブラウザ導入・`verify:full`・失敗時アーティファクト、`AGENTS.md` を自動読み込みしないエージェント使用時の入口ファイル〔例: `CLAUDE.md`〕要否）
 
 ---

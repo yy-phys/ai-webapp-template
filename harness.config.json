@@ -50,9 +50,13 @@
         "cmdWhenNoSlice": "{{FULL_UNIT_TEST_CMD}}"
       },
       {
-        "name": "e2e",
-        "cmd": "{{SLICE_E2E_AND_SMOKE_CMD}}",
-        "cmdWhenNoSlice": "{{SMOKE_E2E_CMD}}"
+        "name": "e2e-slice",
+        "cmd": "{{SLICE_E2E_CMD}}",
+        "cmdWhenNoSlice": null
+      },
+      {
+        "name": "e2e-smoke",
+        "cmd": "{{SMOKE_E2E_CMD}}"
       }
     ],
     "full": [
