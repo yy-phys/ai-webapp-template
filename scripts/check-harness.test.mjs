@@ -593,3 +593,137 @@ test("custom stage: skips when empty, passes on zero exit, and reports failures 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("e2e-hygiene: glob strings, regex literals, and templates do not mask violations as comments", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "e2e/globs.e2e.ts": [
+      'const first = "**/api/*";',
+      'test.only("must-be-caught", () => {});',
+      'const second = "*/items";',
+      'const re = /foo\\/\\*bar\\*\\//; // comment with test.only("ignored", () => {})',
+      'const tpl = `/* not a comment */ ${1 /* real comment */} // also not a comment`;',
+      "page.waitForTimeout(100);",
+      '/* block comment with test.only("ignored2", () => {}) and page.waitForTimeout(50) */',
+    ].join("\n"),
+  });
+  try {
+    const res = runNode(CHECK_HARNESS, dir, ["--only=e2e-hygiene"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /e2e\/globs\.e2e\.ts:2: \.only\(\) が残っています/);
+    assert.match(res.stderr, /e2e\/globs\.e2e\.ts:6: 固定時間待機/);
+    assert.doesNotMatch(res.stderr, /:4:/);
+    assert.doesNotMatch(res.stderr, /:7:/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ui-catalog: folder export check rejects prefix collisions (Button vs ButtonGroup)", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "src/shared/ui/index.ts": 'export * from "./ButtonGroup";\n',
+    "src/shared/ui/Button/index.ts": "export const Button = () => null;\n",
+    "src/shared/ui/ButtonGroup/index.ts": "export const ButtonGroup = () => null;\n",
+  });
+  try {
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=ui-catalog"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /共有UI 'src\/shared\/ui\/Button'/);
+
+    fs.writeFileSync(
+      path.join(dir, "src/shared/ui/index.ts"),
+      'export * from "./ButtonGroup";\nexport * from "./Button/index";\n',
+      "utf8"
+    );
+    const passRes = runNode(CHECK_HARNESS, dir, ["--only=ui-catalog"]);
+    assert.equal(passRes.status, 0, passRes.stderr);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("deps: skips cleanly when manifest is null or non-JSON", () => {
+  const dirNull = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig({ deps: { manifest: null } })),
+  });
+  const dirToml = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig({ deps: { manifest: "pyproject.toml" } })),
+    "pyproject.toml": '[project]\nname = "demo"\n',
+  });
+  try {
+    const nullRes = runNode(CHECK_HARNESS, dirNull, ["--only=deps"]);
+    assert.equal(nullRes.status, 0, nullRes.stderr);
+    assert.match(nullRes.stdout, /\[SKIP\] deps/);
+
+    const tomlRes = runNode(CHECK_HARNESS, dirToml, ["--only=deps"]);
+    assert.equal(tomlRes.status, 0, tomlRes.stderr);
+    assert.match(tomlRes.stdout, /\[SKIP\] deps.*JSON以外/);
+  } finally {
+    fs.rmSync(dirNull, { recursive: true, force: true });
+    fs.rmSync(dirToml, { recursive: true, force: true });
+  }
+});
+
+test("verify-task --changed: escalates auth-guard/config/project-checks/fullTriggerPaths without false-positiving author", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(
+      baseConfig({
+        verify: {
+          fullTriggerPaths: ["prisma/schema.prisma"],
+          task: [
+            {
+              name: "unit",
+              cmd: `${process.execPath} -e "console.log('RUN:unit:{slice}')"`,
+              cmdWhenNoSlice: `${process.execPath} -e "console.log('RUN:unit:default')"`,
+            },
+          ],
+          full: [{ name: "full-all", cmd: `${process.execPath} -e "console.log('RUN:full-escalated')"` }],
+        },
+      })
+    ),
+    "src/features/author/index.ts": "export const author = 1;\n",
+    "src/features/alpha/auth-guard.ts": "export const guard = 1;\n",
+    "scripts/project-checks/custom.mjs": "process.exit(0);\n",
+    "tsconfig.json": "{}\n",
+    "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+    "prisma/schema.prisma": "// schema\n",
+  });
+  try {
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    assert.equal(git(["add", "-A"]).status, 0);
+    assert.equal(git(["commit", "-m", "initial"]).status, 0);
+
+    // 1. 'author' slice must NOT falsely match auth escalation
+    fs.appendFileSync(path.join(dir, "src/features/author/index.ts"), "export const a2 = 2;\n", "utf8");
+    const authorRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(authorRes.status, 0, authorRes.stderr);
+    assert.match(authorRes.stdout, /^RUN:unit:author$/m);
+    assert.doesNotMatch(authorRes.stdout, /verify:full へ昇格/);
+    assert.equal(git(["checkout", "--", "src/features/author/index.ts"]).status, 0);
+
+    // 2. auth-guard, project-checks, tsconfig, lockfile, and fullTriggerPaths must escalate
+    const triggers = [
+      "src/features/alpha/auth-guard.ts",
+      "scripts/project-checks/custom.mjs",
+      "tsconfig.json",
+      "pnpm-lock.yaml",
+      "prisma/schema.prisma",
+    ];
+    for (const rel of triggers) {
+      fs.appendFileSync(path.join(dir, rel), "\n", "utf8");
+      const res = runNode(VERIFY_TASK, dir, ["--changed"]);
+      assert.equal(res.status, 0, `${rel}: ${res.stderr}`);
+      assert.match(res.stdout, /verify:full へ昇格/, `expected escalation for ${rel}`);
+      assert.match(res.stdout, /RUN:full-escalated/, `expected full run for ${rel}`);
+      assert.equal(git(["checkout", "--", rel]).status, 0);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

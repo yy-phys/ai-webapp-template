@@ -73,17 +73,269 @@ function collectFiles(dir, fileRegex) {
   return out;
 }
 
+const REGEX_BEFORE_PUNCT = new Set([
+  "(",
+  "[",
+  "{",
+  ",",
+  ";",
+  ":",
+  "=",
+  "!",
+  "?",
+  "&",
+  "|",
+  "^",
+  "~",
+  "+",
+  "-",
+  "*",
+  "%",
+  "=>",
+]);
+const REGEX_BEFORE_KEYWORDS = new Set([
+  "return",
+  "case",
+  "throw",
+  "in",
+  "instanceof",
+  "of",
+  "typeof",
+  "void",
+  "delete",
+  "new",
+  "yield",
+  "await",
+  "else",
+  "do",
+]);
+
 /**
- * Strip block comments preserving line count, and strip line comments outside URLs.
+ * Strip JS/TS block and line comments while preserving line numbers and skipping
+ * string literals, template literals (including `${...}`), and regex literals.
  * @param {string} source
  */
 function stripCommentsPreserveLines(source) {
   const normalized = source.replace(/\r\n/g, "\n");
-  const withoutBlock = normalized.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
-  return withoutBlock
-    .split("\n")
-    .map((line) => line.replace(/(^|[^:])\/\/.*$/, "$1"))
-    .join("\n");
+  const len = normalized.length;
+  /** @type {string[]} */
+  const out = [];
+  /** @type {number[]} */
+  const templateBraceStack = [];
+  let inTemplateText = false;
+  /** @type {string | null} */
+  let prevToken = null;
+  let i = 0;
+
+  const canStartRegex = () =>
+    prevToken === null || REGEX_BEFORE_PUNCT.has(prevToken) || REGEX_BEFORE_KEYWORDS.has(prevToken);
+
+  while (i < len) {
+    const ch = normalized[i];
+    const next = i + 1 < len ? normalized[i + 1] : "";
+
+    if (inTemplateText) {
+      if (ch === "\\") {
+        out.push(ch);
+        if (i + 1 < len) {
+          out.push(normalized[i + 1]);
+          i += 2;
+        } else {
+          i++;
+        }
+        continue;
+      }
+      if (ch === "`") {
+        out.push(ch);
+        inTemplateText = false;
+        prevToken = "STRING";
+        i++;
+        continue;
+      }
+      if (ch === "$" && next === "{") {
+        out.push("${");
+        templateBraceStack.push(0);
+        inTemplateText = false;
+        prevToken = "{";
+        i += 2;
+        continue;
+      }
+      out.push(ch);
+      i++;
+      continue;
+    }
+
+    // Line comment
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < len && normalized[i] !== "\n") {
+        i++;
+      }
+      continue;
+    }
+
+    // Block comment (preserve newlines and replace other chars with spaces)
+    if (ch === "/" && next === "*") {
+      out.push("  ");
+      i += 2;
+      while (i < len) {
+        if (normalized[i] === "*" && i + 1 < len && normalized[i + 1] === "/") {
+          out.push("  ");
+          i += 2;
+          break;
+        }
+        out.push(normalized[i] === "\n" ? "\n" : " ");
+        i++;
+      }
+      continue;
+    }
+
+    // Single or double quoted string literal
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      out.push(ch);
+      i++;
+      while (i < len) {
+        const c = normalized[i];
+        if (c === "\\") {
+          out.push(c);
+          if (i + 1 < len) {
+            out.push(normalized[i + 1]);
+            i += 2;
+          } else {
+            i++;
+          }
+          continue;
+        }
+        out.push(c);
+        i++;
+        if (c === quote || c === "\n") {
+          break;
+        }
+      }
+      prevToken = "STRING";
+      continue;
+    }
+
+    // Template literal start
+    if (ch === "`") {
+      out.push(ch);
+      inTemplateText = true;
+      i++;
+      continue;
+    }
+
+    // Regex literal (single-line, skips escaped chars and [...] character classes)
+    if (ch === "/" && canStartRegex()) {
+      out.push(ch);
+      i++;
+      let inCharClass = false;
+      while (i < len) {
+        const c = normalized[i];
+        if (c === "\n") {
+          out.push(c);
+          i++;
+          break;
+        }
+        if (c === "\\") {
+          out.push(c);
+          if (i + 1 < len && normalized[i + 1] !== "\n") {
+            out.push(normalized[i + 1]);
+            i += 2;
+          } else {
+            i++;
+          }
+          continue;
+        }
+        if (c === "[") {
+          inCharClass = true;
+        } else if (c === "]") {
+          inCharClass = false;
+        } else if (c === "/" && !inCharClass) {
+          out.push(c);
+          i++;
+          break;
+        }
+        out.push(c);
+        i++;
+      }
+      prevToken = "REGEX";
+      continue;
+    }
+
+    // Track braces for template literal interpolations
+    if (ch === "{") {
+      if (templateBraceStack.length > 0) {
+        templateBraceStack[templateBraceStack.length - 1]++;
+      }
+      out.push(ch);
+      prevToken = "{";
+      i++;
+      continue;
+    }
+    if (ch === "}") {
+      out.push(ch);
+      if (templateBraceStack.length > 0) {
+        if (templateBraceStack[templateBraceStack.length - 1] === 0) {
+          templateBraceStack.pop();
+          inTemplateText = true;
+          i++;
+          continue;
+        }
+        templateBraceStack[templateBraceStack.length - 1]--;
+      }
+      prevToken = "}";
+      i++;
+      continue;
+    }
+
+    // Whitespace
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f" || ch === "\v") {
+      out.push(ch);
+      i++;
+      continue;
+    }
+
+    // Identifier / keyword
+    if (/[A-Za-z_$]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < len && /[A-Za-z0-9_$]/.test(normalized[i])) {
+        i++;
+      }
+      const word = normalized.slice(start, i);
+      out.push(word);
+      prevToken = word;
+      continue;
+    }
+
+    // Number literal
+    if (/[0-9]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < len && /[0-9A-Za-z._]/.test(normalized[i])) {
+        i++;
+      }
+      out.push(normalized.slice(start, i));
+      prevToken = "NUMBER";
+      continue;
+    }
+
+    // Multi-char operators relevant to regex disambiguation (=>, ++, --)
+    if ((ch === "=" && next === ">") || (ch === "+" && next === "+") || (ch === "-" && next === "-")) {
+      const op = ch + next;
+      out.push(op);
+      prevToken = op;
+      i += 2;
+      continue;
+    }
+
+    out.push(ch);
+    prevToken = ch;
+    i++;
+  }
+
+  return out.join("");
 }
 
 /**
@@ -190,7 +442,20 @@ function checkRules() {
 
 // --- Stage 2: deps ---
 function checkDeps(config) {
-  const manifestRel = config.deps?.manifest ?? "package.json";
+  const configuredManifest = config.deps?.manifest;
+  if (configuredManifest === null || configuredManifest === "" || configuredManifest === "該当なし") {
+    return { violations: [], skipped: "deps.manifest 未設定のためスキップ" };
+  }
+  const manifestRel = configuredManifest ?? "package.json";
+  if (!isConfigured(manifestRel)) {
+    return { violations: [], skipped: "deps.manifest 未設定のためスキップ" };
+  }
+  if (!manifestRel.endsWith(".json")) {
+    return {
+      violations: [],
+      skipped: `${manifestRel} はJSON以外のマニフェストのため標準deps検査をスキップ（必要時は customChecks で検証）`,
+    };
+  }
   const manifestPath = path.join(ROOT, manifestRel);
   if (!fs.existsSync(manifestPath)) {
     return { violations: [], skipped: `${manifestRel} 未作成のためスキップ` };
@@ -628,11 +893,9 @@ function checkUiCatalog(config) {
     if (entry.isDirectory()) {
       const folderName = entry.name;
       if (folderName.startsWith(".") || folderName.startsWith("_")) continue;
-      if (
-        !catalogRaw.includes(`./${folderName}`) &&
-        !catalogRaw.includes(`/${folderName}"`) &&
-        !catalogRaw.includes(`/${folderName}'`)
-      ) {
+      const escapedFolder = folderName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const folderExportRe = new RegExp(`(["'])(?:\\./|[^"']*/)${escapedFolder}(?:/[^"']*)?\\1`);
+      if (!folderExportRe.test(catalogRaw)) {
         violations.push({
           msg: `共有UI '${ui.dir}/${folderName}' が ${ui.catalogFile} からエクスポートされていません`,
           fix: `${ui.catalogFile} に \`export * from "./${folderName}";\` 等を追加してカタログを同期してください`,

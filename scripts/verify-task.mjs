@@ -94,7 +94,7 @@ function collectChangedFiles() {
 function classifyChanges(changedFiles, config) {
   const b = config.boundary ?? {};
   const slicePrefix = isConfigured(b.sliceDir) ? `${b.sliceDir.replace(/\/$/, "")}/` : null;
-  const fullTriggerPrefixes = [b.sharedDir, b.sharedUiDir, b.sharedDomainDir, b.appDir]
+  const fullTriggerPrefixes = [b.sharedDir, b.sharedUiDir, b.sharedDomainDir, b.appDir, "scripts/project-checks"]
     .filter(isConfigured)
     .map((d) => `${d.replace(/\/$/, "")}/`);
 
@@ -106,12 +106,21 @@ function classifyChanges(changedFiles, config) {
     }
   }
 
+  const manifestFile = config.deps?.manifest === null ? null : (config.deps?.manifest ?? "package.json");
   const fullTriggerExact = new Set([
     "harness.config.json",
     ".github/workflows/ci.yml",
-    config.deps?.manifest ?? "package.json",
+    ".mwgrc",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+    ...(isConfigured(manifestFile) ? [manifestFile] : []),
   ]);
-  const authPathRe = /(^|\/)auth(\/|$)/i;
+  const rootConfigRe =
+    /^(?:tsconfig(?:\.[^/]+)?\.json|(?:eslint|prettier|vitest|jest|playwright|vite|next|nuxt|svelte|astro|remix|tailwind|postcss|drizzle|prisma)\.config\.[^/]+|biome\.jsonc?|\.eslintrc(?:\.[^/]+)?)$/;
+  const authPathRe = /(^|[\/._-])(?:auth|authentication|authorization)([\/._-]|$)/i;
 
   const fullReasons = [];
   const sliceSet = new Set();
@@ -119,9 +128,10 @@ function classifyChanges(changedFiles, config) {
   for (const file of changedFiles) {
     const isExactFull = fullTriggerExact.has(file);
     const isPrefixFull = fullTriggerPrefixes.some((p) => file === p.slice(0, -1) || file.startsWith(p));
+    const isRootConfig = rootConfigRe.test(file);
     const isAuth = authPathRe.test(file);
 
-    if (isExactFull || isPrefixFull || isAuth) {
+    if (isExactFull || isPrefixFull || isRootConfig || isAuth) {
       fullReasons.push(file);
     }
 

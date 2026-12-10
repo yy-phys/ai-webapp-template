@@ -6,7 +6,7 @@
 
 ## 1. 設計思想と適用範囲（Sweet Spot）
 
-- **スタック非依存（メタテンプレート）:** 特定フレームワークへ固定せず、要件に応じて技術選定したうえで同一の品質ガードレール（軽量SDD・Vertical Slice境界・Web標準ファースト・実ブラウザE2E・単一ランナー検証）を適用します。
+- **フレームワーク非依存（JS/TS標準対応メタテンプレート）:** Next.js / Vite+React / Remix / SvelteKit / Astro / Nuxt 等の特定フレームワークへ固定せず、要件に応じて技術選定したうえで同一の品質ガードレール（軽量SDD・Vertical Slice境界・Web標準ファースト・実ブラウザE2E・単一ランナー検証）を適用します。標準ビルトイン検査（`deps`・`boundary`・`ui-catalog`・`e2e-hygiene`）は JS/TS エコシステムを標準対象とし、他言語やプロジェクト固有要件は `customChecks` で拡張します（ローカルの `.githooks/pre-commit` は macOS / Linux / WSL / Git Bash 等の POSIX シェル環境を前提とします）。
 - **実証済みの適用規模:** 個人開発〜小規模フルスタック Web アプリ（目安 **〜8スライス程度**）で、2スライス目以降の立ち上がり速度・一貫性・不具合検出力が最も高く機能します。
 - **中規模化・拡張時の注意点:**
   - **10スライス超:** ローカル単一ワーカーの全件E2E（`verify:full`）が線形に重くなるため、日常は `verify:task <slice>` を徹底し、CIではテストの並列化・シャーディングを検討してください。
@@ -43,7 +43,7 @@
 
 ### 機械検証する項目（`scripts/check-harness.mjs`）
 1. **`rules`:** 未初期化マーカー・プレースホルダ残存、`BOOTSTRAP.md` 残存、`20-project-mutable.md` 行数上限、`AGENTS.md` 同期一致
-2. **`deps`:** 依存マニフェスト（`package.json` 等）のプレリリース版混入
+2. **`deps`:** JSON 依存マニフェスト（`package.json` 等）のプレリリース版混入（`deps.manifest` が `null` または非JSONマニフェスト時は標準検査をスキップし、必要時は `customChecks` で検証）
 3. **`boundary`:** 禁止領域参照、共有層→スライス/アプリ逆依存、スライス→アプリ合成層（`appDir`）逆依存、共有UI→共有ドメインおよび `boundary.sharedUiForbiddenDirs`（`shared/db` 等の非UI共有領域）依存、別スライス内部実装参照（`publicApiFiles` 配列による複数公開口対応）、Public API 経由のスライス間循環依存
 4. **`sdd`:** 各スライスの `SPEC.md` 存在・行数上限、`docs/PRODUCT_SPEC.md` 記載漏れ、単体/結合テスト存在、E2Eテスト存在（`sdd.e2eExemptSlices` でUIなしスライスのみ除外可）
 5. **`ui-catalog`:** 共有UIディレクトリ配下の部品が共有UIカタログから再エクスポートされているか
@@ -72,7 +72,7 @@
 パッケージマネージャの多重ネスト（`pnpm run A && pnpm run B`）によるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。
 
 ```bash
-# 変更差分から自動判定（共有領域・認証・設定・verify.fullTriggerPaths 変更時は自動で verify:full へ昇格）
+# 変更差分から自動判定（共有領域・認証関連パス・ロックファイル・主要ルート設定・scripts/project-checks/・verify.fullTriggerPaths 変更時は自動で verify:full へ昇格）
 node scripts/verify-task.mjs --changed
 
 # 特定ブランチ差分を含めて自動判定（PR前など）
