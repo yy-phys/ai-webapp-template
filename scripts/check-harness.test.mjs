@@ -727,3 +727,58 @@ test("verify-task --changed: escalates auth-guard/config/project-checks/fullTrig
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("boundary: resolves multiple aliases with longest-prefix priority and exact boundary matching", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify({
+      ...baseConfig(),
+      aliasPrefix: "@/",
+      aliases: {
+        "@/domain/": "src/shared/domain",
+        "@features/": "src/features/",
+        "@shared": "src/shared",
+      },
+    }),
+    "src/features/alpha/index.ts": "export const ui = 1;\n",
+    "src/features/alpha/internal.ts": "export const secret = 1;\n",
+    "src/shared/domain/calc.ts": "export const calc = 1;\n",
+    "src/shared/ui/Button.tsx": [
+      'import { calc } from "@/domain/calc";',
+      'import { calc as calc2 } from "@shared/domain/calc";',
+      "export const B = () => [calc, calc2];",
+    ].join("\n"),
+    "src/features/beta/use.ts": [
+      'import { ui } from "@features/alpha";',
+      'import { secret } from "@features/alpha/internal";',
+      'import { ext } from "@shared-other/pkg";',
+      'import { B } from "@/shared/ui/Button";',
+      "export const v = [ui, secret, ext, B];",
+    ].join("\n"),
+  });
+  try {
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /共有UI .* は共有ドメイン .* へ直接依存できません \(@\/domain\/calc\)/);
+    assert.match(failRes.stderr, /共有UI .* は共有ドメイン .* へ直接依存できません \(@shared\/domain\/calc\)/);
+    assert.match(failRes.stderr, /別スライス 'alpha' の内部実装 \(@features\/alpha\/internal\)/);
+    assert.doesNotMatch(failRes.stderr, /@shared-other\/pkg/);
+    assert.doesNotMatch(failRes.stderr, /@\/shared\/ui\/Button/);
+
+    // Removing the violations leaves @features/alpha (Public API), @/shared/ui/Button, and @shared-other/pkg passing
+    fs.writeFileSync(path.join(dir, "src/shared/ui/Button.tsx"), "export const B = () => null;\n", "utf8");
+    fs.writeFileSync(
+      path.join(dir, "src/features/beta/use.ts"),
+      [
+        'import { ui } from "@features/alpha";',
+        'import { ext } from "@shared-other/pkg";',
+        'import { B } from "@/shared/ui/Button";',
+        "export const v = [ui, ext, B];",
+      ].join("\n"),
+      "utf8"
+    );
+    const passRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(passRes.status, 0, passRes.stderr);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

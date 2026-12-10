@@ -527,15 +527,36 @@ function checkBoundary(config) {
   const publicApiFiles = rawPublicApis.length > 0 ? rawPublicApis : ["index"];
   const publicApiBases = [...new Set(publicApiFiles.map((f) => f.replace(extRegex, "").replace(/^\/+|\/+$/g, "")))];
   const publicApiLabel = publicApiFiles.join(" / ");
-  const aliasPrefix = isConfigured(config.aliasPrefix) ? config.aliasPrefix : null;
+  /** @type {Array<[string, string]>} */
+  const aliasEntries = [];
+  if (config.aliases && typeof config.aliases === "object" && !Array.isArray(config.aliases)) {
+    for (const [prefix, targetDir] of Object.entries(config.aliases)) {
+      if (isConfigured(prefix) && isConfigured(targetDir)) {
+        aliasEntries.push([prefix, targetDir.replace(/\/+$/, "")]);
+      }
+    }
+  }
+  if (isConfigured(config.aliasPrefix) && !aliasEntries.some(([p]) => p === config.aliasPrefix)) {
+    aliasEntries.push([config.aliasPrefix, config.srcDir.replace(/\/+$/, "")]);
+  }
+  aliasEntries.sort((a, b) => b[0].length - a[0].length);
   const forbiddenTargets = b.forbiddenTargets ?? [];
 
   const stripExt = (p) => p.replace(extRegex, "").replace(/\/$/, "");
 
   const resolveLocal = (fromAbs, specifier) => {
-    if (aliasPrefix && specifier.startsWith(aliasPrefix)) {
-      const rest = specifier.slice(aliasPrefix.length);
-      return stripExt(path.posix.normalize(`${config.srcDir.replace(/\/$/, "")}/${rest}`));
+    for (const [prefix, baseDir] of aliasEntries) {
+      if (prefix.endsWith("/")) {
+        if (specifier.startsWith(prefix)) {
+          const rest = specifier.slice(prefix.length).replace(/^\/+/, "");
+          const joined = baseDir ? (rest ? `${baseDir}/${rest}` : baseDir) : rest;
+          return stripExt(path.posix.normalize(joined));
+        }
+      } else if (specifier === prefix || specifier.startsWith(`${prefix}/`)) {
+        const rest = specifier === prefix ? "" : specifier.slice(prefix.length + 1).replace(/^\/+/, "");
+        const joined = baseDir ? (rest ? `${baseDir}/${rest}` : baseDir) : rest;
+        return stripExt(path.posix.normalize(joined));
+      }
     }
     if (specifier.startsWith(".")) {
       const resolved = path.resolve(path.dirname(fromAbs), specifier);

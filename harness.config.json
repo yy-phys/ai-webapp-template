@@ -2,6 +2,7 @@
   "_initRequired": true,
   "srcDir": "{{SRC_DIR}}",
   "aliasPrefix": "{{ALIAS_PREFIX}}",
+  "aliases": {},
   "sourceExtensions": [".ts", ".tsx", ".js", ".jsx"],
   "boundary": {
     "sliceDir": "{{SLICE_DIR}}",

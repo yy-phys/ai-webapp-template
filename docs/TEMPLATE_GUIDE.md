@@ -26,7 +26,7 @@
 | `docs/PRODUCT_SPEC.md` | プロダクト全体地図（画面・データモデル・スライス一覧） | アプリ仕様 | 機能追加時に更新 |
 | `docs/AI_DEV_PLAYBOOK.md` | AIの標準実行手順（Phase 1〜6）・スキャフォールディング要件・報告形式 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `docs/TEMPLATE_GUIDE.md` | 本ファイル（テンプレートの思想・ハーネス限界・保守手順） | テンプレートガイド | 必要時に参照（不要ならアプリ側で削除可） |
-| `harness.config.json` | 境界（`publicApiFiles`・`sharedUiForbiddenDirs`）・SDD（`e2eExemptSlices`）・`customChecks`・`verify` 定義 | **Project Config**（合意のうえ更新可） | 構成変更・ハーネス洗練時に更新 |
+| `harness.config.json` | パスエイリアス（`aliasPrefix`・複数対応 `aliases`）・境界（`publicApiFiles`・`sharedUiForbiddenDirs`）・SDD（`e2eExemptSlices`）・`customChecks`・`verify` 定義 | **Project Config**（合意のうえ更新可） | 構成変更・ハーネス洗練時に更新 |
 | `scripts/project-checks/*` | 現場固有のカスタムハーネススクリプト（`customChecks` から実行） | **Project Config**（合意のうえ追加・更新可） | 開発の中で継続的に追加・洗練 |
 | `scripts/check-harness.mjs` | 7ステージ軽量ハーネス検証（基本6ステージ＋現場拡張 `custom`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/check-harness.test.mjs` | ハーネス・同期・検証ランナーのゼロ依存自己テスト（`node --test`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |

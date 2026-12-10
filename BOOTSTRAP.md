@@ -20,7 +20,7 @@
   - 要件起点で最適な構成（必要時のみ代替1案）を簡潔に提示して合意を得る。特別な指定がない一般的な個人開発・デモ Web アプリでは、実績ある軽量スタック（例：TypeScript ベースのフロント＋必要に応じて軽量 API / 組み込み DB＋実ブラウザ E2E、フルスタック時は2口 Public API `["index.ts", "server.ts"]`）を推奨案として1案提示し、選定の手間を省く。
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
   - ディレクトリ・境界（スライス配置先、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ、共有UIから遮断する非UI共有領域 `boundary.sharedUiForbiddenDirs`）
-  - Web標準・UIガードレール（Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、`modern-web-guidance` 設定、基礎HTML要素禁止・トークン強制Linter）
+  - Web標準・UIガードレール（Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、Web標準ガイド／監査ツール〔推奨デフォルト: `modern-web-guidance`・`audit:modern-web`、閉域・不要時は `該当なし` / `null`〕、基礎HTML要素禁止・トークン強制Linter）
   - テスト・E2E構成（単体/結合・実ブラウザE2Eツール、E2E共通監視ヘルパー、`sdd.e2eExemptSlices`、テスト環境分離）
   - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む〕、共有層・認証・主要設定ファイル以外に追加で `verify:full` へ昇格させる `verify.fullTriggerPaths`）
   - CI設定・エージェント入口（Nodeバージョン、マニフェスト、インストール・E2Eブラウザ導入・`verify:full`・失敗時アーティファクト、`AGENTS.md` を自動読み込みしないエージェント使用時の入口ファイル〔例: `CLAUDE.md`〕要否）
@@ -37,7 +37,7 @@
 
 続けて基盤初期化を順に実行する：
 1. `chmod +x .githooks/pre-commit && git config core.hooksPath .githooks`
-2. **Modern Web Guidance のセットアップ:** `npx modern-web-guidance@latest set-baseline <確定値>`（許容値: `widely` / `newly` / `limited` / `YYYY`）を実行し `.mwgrc` を確認する（エージェントへのスキル導入等で対話が必要な場合は中断せず、人間が実行すべきコマンドを完了報告へ明記する）。
+2. **Web標準ガイド／監査ツールのセットアップ（有効時のみ）:** `modern-web-guidance` を採用する場合は `npx modern-web-guidance@latest set-baseline <確定値>`（許容値: `widely` / `newly` / `limited` / `YYYY`）を実行し `.mwgrc` を確認する（エージェントへのスキル導入等で対話が必要な場合は中断せず、人間が実行すべきコマンドを完了報告へ明記する。オプトアウト時はスキップし `harness.config.json` の `verify.full` 該当ステップを `null` にする）。
 3. `BOOTSTRAP.md`（本ファイル）を削除する。
 4. `node scripts/sync-ai-rules.mjs` を実行して `AGENTS.md` を生成する。`AGENTS.md` を自動読み込みしない AI エージェント（例: Claude Code における `CLAUDE.md`）を利用する場合は、未作成のときに限り `@AGENTS.md` を参照する1行の入口ファイルを作成する。
 5. `node scripts/check-harness.mjs` と `node --test scripts/check-harness.test.mjs` を実行し、終了コード `0` を確認する。

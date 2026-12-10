@@ -15,7 +15,7 @@
    - **新機能・大きな仕様変更:** コードを書く前に「Section 3: Feature SPEC Template」で対象スライスの `SPEC.md` 案（必要時は `docs/PRODUCT_SPEC.md` 更新案）を提示し、合意を得てから次へ進む。
    - **複数スライスの一括委任時:** 原則として全対象スライスの `SPEC.md` 案（＋`docs/PRODUCT_SPEC.md` 更新案）を実装前に1回でまとめて提示・合意してから連続実装する。人間が明示的に「SPEC 事前確認なしで一括実装可」と委任した場合のみ、標準テンプレート準拠で `SPEC.md` を作成しながら連続実装し完了報告でまとめてレビューを仰ぐ（金額・権限・データ破壊等の本質的曖昧さがある停止条件は引き続き中断）。
    - **軽微な改修:** 既存 `SPEC.md` の更新要否を確認し、実装と同時に最新状態へ更新する。
-   - UI・インタラクション変更時は実装前に `modern-web-guidance` スキルを参照し、`10` の Baseline ターゲット内でネイティブ HTML/CSS 優先の方針を確定する。
+   - UI・インタラクション変更時は実装前に `10` 指定の Web 標準ガイド（設定時）を参照し、`10` の Baseline ターゲット内でネイティブ HTML/CSS 優先の方針を確定する。
 4. **Phase 4: Implement & Test（実装とテスト）**
    - **選択的 Test-First:** バグ修正では先に再現テスト（失敗確認）を書いてから修正し、状態遷移・不変条件・業務計算などの純粋ドメインロジックも `SPEC.md` 基準の単体テスト先行を推奨する（UI・配線は実装後の検証でよい）。
    - `AGENTS.md` 第2・3章に従い最小Diffで実装し、`SPEC.md` の受け入れ基準・異常系に基づき単体/結合テストおよび必要な実ブラウザE2Eテストを追加・更新する。
@@ -32,7 +32,7 @@
 ## 2. Scaffolding Standard Requirements（初回スキャフォールディング標準要件）
 アプリ土台の初回構築時は、機能実装に入る前に以下を揃えて CI（`harness` → `verify-full`）の疎通を確認する。
 1. **アプリ初期化と2口 Public API 構成:** フルスタック構成ではクライアント入口・サーバー入口（例: `index.ts` / `server.ts`）を分離し、`harness.config.json` の `boundary.publicApiFiles` と一致させる。
-2. **標準スクリプトと単一ランナー登録:** `package.json`（またはタスクランナー）へ `prepare`, `sync:ai-rules`, `check:ai-rules`, `check:harness`, `verify:task`（`node scripts/verify-task.mjs`）, `verify:full`（`node scripts/verify-full.mjs`）, `audit:modern-web`, `test:e2e`, `test:e2e:smoke` を登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる（パッケージマネージャの多重ネストを避ける）。
+2. **標準スクリプトと単一ランナー登録:** `package.json`（またはタスクランナー）へ `prepare`, `sync:ai-rules`, `check:ai-rules`, `check:harness`, `verify:task`（`node scripts/verify-task.mjs`）, `verify:full`（`node scripts/verify-full.mjs`）, `test:e2e`, `test:e2e:smoke`（および Web 標準監査を有効にする場合は `audit:modern-web` 等）を登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる（パッケージマネージャの多重ネストを避ける）。
 3. **UIガードレール Linter:** 基礎インタラクティブ要素の生HTML直書き禁止とデザイントークン強制ルールを設定する。
 4. **E2E共通基盤と初期スモークE2E:** 選定スタックに適した軽量ヘルパーと実行設定を用意し、以下4要件を満たす。
    - **エラー監視:** 未処理例外・意図しないコンソールエラー・5xx 応答を失敗検知しつつ、異常系検証で意図的に発生させる 4xx ログのみ明示除外可能にする。
@@ -67,7 +67,7 @@
 - **変更概要:** [1〜3行で実施内容]
 - **変更ファイル:** [主な追加・変更ファイル]
 - **仕様・設定同期:** [`SPEC.md`・`docs/PRODUCT_SPEC.md`・`README.md`・Project Configuration（変更時は理由/影響/ロールバック）の更新内容／なし]
-- **Web標準 / UI確認:** [参照した modern-web-guidance、利用した共有UI、`audit:modern-web` 結果]
+- **Web標準 / UI確認:** [参照した Web 標準ガイド（設定時）、利用した共有UI、Web 標準監査結果／対象外]
 - **検証結果:**
   - 適用した検証区分: [純粋ロジック / API・DB / `verify:task <slice>` / `verify:full`]
   - `check:harness`（rules/deps/boundary/sdd/ui-catalog/e2e-hygiene/custom）: PASS / FAIL

@@ -18,8 +18,8 @@
 
 ## Web標準・UIガードレール
 - **Baselineターゲット:** This project's Baseline target is {{BASELINE_TARGET}}.
+- **Web標準ガイド・監査ポリシー（推奨デフォルト: `modern-web-guidance` / `audit:modern-web`、不要時は `該当なし`）:** {{WEB_STANDARDS_TOOLING_AND_AUDIT}}
 - **UIガードレール（基礎HTML要素禁止・トークン強制）:** {{UI_GUARDRAIL_LINTER_RULES}}
-- **モダンWeb監査コマンド:** `audit:modern-web`（`legacy-scan` を `verify:full` で実行。意図的に維持する箇所のみ理由を記録）
 
 ## テスト・E2E構成
 - **テスト・E2Eツールと配置先:** {{TEST_AND_E2E_TOOLS_AND_PATHS}}
