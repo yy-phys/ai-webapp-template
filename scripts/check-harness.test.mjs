@@ -351,6 +351,15 @@ test("sync-ai-rules: detects uninitialized markers/placeholders and syncs AGENTS
     const checkRes = runNode(SYNC_AI_RULES, dir, ["--check"]);
     assert.equal(checkRes.status, 0, checkRes.stderr);
 
+    // CRLF line endings in AGENTS.md must report explicit CRLF error and recover on sync
+    const lfAgents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+    fs.writeFileSync(path.join(dir, "AGENTS.md"), lfAgents.replace(/\n/g, "\r\n"), "utf8");
+    const crlfRes = runNode(SYNC_AI_RULES, dir, ["--check"]);
+    assert.equal(crlfRes.status, 1);
+    assert.match(crlfRes.stderr, /CRLF line endings \(LF required\)/);
+    assert.equal(runNode(SYNC_AI_RULES, dir).status, 0);
+    assert.equal(runNode(SYNC_AI_RULES, dir, ["--check"]).status, 0);
+
     // Exceeding 50-line mutable limit must fail
     const overLines = ["# Notes", ...Array.from({ length: 50 }, (_, i) => `- item ${i + 1}`)].join("\n") + "\n";
     fs.writeFileSync(path.join(dir, ".ai-rules/20-project-mutable.md"), overLines, "utf8");
@@ -1015,6 +1024,79 @@ test("boundary: blocks reverse dependencies from standalone sharedUiDir and shar
     assert.equal(res.status, 1);
     assert.match(res.stderr, /共有領域 \(src\/components\/ui\) はスライス\/アプリ層へ依存できません/);
     assert.match(res.stderr, /共有領域 \(src\/domain\) はスライス\/アプリ層へ依存できません/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("boundary and verify-task: normalize ./ paths, handle non-ASCII git paths, and reject non-directory slice", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify({
+      ...baseConfig({
+        boundary: {
+          sliceDir: "./src/features/",
+          sharedDir: "./src/shared",
+          sharedUiDir: "./src/shared/ui",
+          sharedDomainDir: "./src/shared/domain",
+          appDir: "./src/app",
+        },
+        verify: {
+          fullTriggerPaths: ["./prisma/schema.prisma"],
+          task: [
+            {
+              name: "unit",
+              cmd: `${process.execPath} -e "console.log('RUN:unit:{slice}')"`,
+              cmdWhenNoSlice: `${process.execPath} -e "console.log('RUN:unit:default')"`,
+            },
+          ],
+          full: [{ name: "full-all", cmd: `${process.execPath} -e "console.log('RUN:full-escalated')"` }],
+        },
+      }),
+      srcDir: "./src",
+    }),
+    "src/features/README.md": "# Not a slice directory\n",
+    "src/features/alpha/index.ts": "export const a = 1;\n",
+    "src/features/alpha/internal.ts": "export const secret = 1;\n",
+    "src/features/alpha/メモ.ts": "export const memo = 1;\n",
+    "src/features/beta/bad.ts": 'import { secret } from "../alpha/internal";\nexport const b = secret;\n',
+    "src/shared/domain/calc.ts": "export const calc = 1;\n",
+    "src/shared/ui/Btn.tsx": 'import { calc } from "../domain/calc";\nexport const Btn = () => calc;\n',
+    "prisma/schema.prisma": "// schema\n",
+  });
+  try {
+    // 1. Boundary check works even when config paths start with ./
+    const boundaryRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(boundaryRes.status, 1);
+    assert.match(boundaryRes.stderr, /共有UI .* は共有ドメイン .* へ直接依存できません/);
+    assert.match(boundaryRes.stderr, /別スライス 'alpha' の内部実装/);
+
+    // 2. Non-directory file under sliceDir must be rejected as an explicit slice name
+    const fileSliceRes = runNode(VERIFY_TASK, dir, ["README.md"]);
+    assert.equal(fileSliceRes.status, 1);
+    assert.match(fileSliceRes.stderr, /ディレクトリとして見つかりません/);
+
+    // 3. Git diff detects non-ASCII paths and ./ fullTriggerPaths cleanly
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    assert.equal(git(["add", "-A"]).status, 0);
+    assert.equal(git(["commit", "-m", "initial"]).status, 0);
+
+    fs.appendFileSync(path.join(dir, "src/features/alpha/メモ.ts"), "export const memo2 = 2;\n", "utf8");
+    const nonAsciiRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(nonAsciiRes.status, 0, nonAsciiRes.stderr);
+    assert.match(nonAsciiRes.stdout, /^RUN:unit:alpha$/m);
+    assert.doesNotMatch(nonAsciiRes.stdout, /verify:full へ昇格/);
+    assert.equal(git(["checkout", "--", "src/features/alpha/メモ.ts"]).status, 0);
+
+    fs.appendFileSync(path.join(dir, "prisma/schema.prisma"), "// updated\n", "utf8");
+    const triggerRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(triggerRes.status, 0, triggerRes.stderr);
+    assert.match(triggerRes.stdout, /verify:full へ昇格/);
+    assert.match(triggerRes.stdout, /RUN:full-escalated/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

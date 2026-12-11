@@ -50,6 +50,9 @@ const IGNORED_DIRS = new Set([
 /** @param {string} p */
 const toPosix = (p) => p.split(path.sep).join("/");
 
+/** @param {string} p */
+const normalizeRelPath = (p) => p.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+
 /** @param {string | null | undefined} rel */
 const isConfigured = (rel) =>
   typeof rel === "string" && rel.length > 0 && rel !== "該当なし" && !/\{\{[A-Z0-9_]+\}\}/.test(rel);
@@ -505,19 +508,22 @@ function checkBoundary(config) {
   const exts = config.sourceExtensions ?? [".ts", ".tsx", ".js", ".jsx"];
   const extRegex = new RegExp(`(${exts.map((e) => e.replace(".", "\\.")).join("|")})$`);
   const b = config.boundary ?? {};
-  const slicePrefix = isConfigured(b.sliceDir) ? `${b.sliceDir.replace(/\/$/, "")}/` : null;
-  const sharedPrefix = isConfigured(b.sharedDir) ? `${b.sharedDir.replace(/\/$/, "")}/` : null;
-  const sharedUiPrefix = isConfigured(b.sharedUiDir) ? `${b.sharedUiDir.replace(/\/$/, "")}/` : null;
-  const sharedDomainNorm = isConfigured(b.sharedDomainDir) ? b.sharedDomainDir.replace(/\/$/, "") : null;
+  const sliceNorm = isConfigured(b.sliceDir) ? normalizeRelPath(b.sliceDir) : null;
+  const slicePrefix = sliceNorm ? `${sliceNorm}/` : null;
+  const sharedNorm = isConfigured(b.sharedDir) ? normalizeRelPath(b.sharedDir) : null;
+  const sharedPrefix = sharedNorm ? `${sharedNorm}/` : null;
+  const sharedUiNorm = isConfigured(b.sharedUiDir) ? normalizeRelPath(b.sharedUiDir) : null;
+  const sharedUiPrefix = sharedUiNorm ? `${sharedUiNorm}/` : null;
+  const sharedDomainNorm = isConfigured(b.sharedDomainDir) ? normalizeRelPath(b.sharedDomainDir) : null;
   const sharedUiForbiddenDirs = [
     ...new Set(
       (Array.isArray(b.sharedUiForbiddenDirs) ? b.sharedUiForbiddenDirs : [])
         .filter(isConfigured)
-        .map((d) => d.replace(/\/$/, ""))
-        .filter((d) => d !== sharedDomainNorm)
+        .map(normalizeRelPath)
+        .filter((d) => d && d !== sharedDomainNorm)
     ),
   ];
-  const appNorm = isConfigured(b.appDir) ? b.appDir.replace(/\/$/, "") : null;
+  const appNorm = isConfigured(b.appDir) ? normalizeRelPath(b.appDir) : null;
   const matchesApp = (target) => Boolean(appNorm && (target === appNorm || target.startsWith(`${appNorm}/`)));
   const rawPublicApis = Array.isArray(b.publicApiFiles)
     ? b.publicApiFiles.filter(isConfigured)
@@ -532,12 +538,12 @@ function checkBoundary(config) {
   if (config.aliases && typeof config.aliases === "object" && !Array.isArray(config.aliases)) {
     for (const [prefix, targetDir] of Object.entries(config.aliases)) {
       if (isConfigured(prefix) && isConfigured(targetDir)) {
-        aliasEntries.push([prefix, targetDir.replace(/\/+$/, "")]);
+        aliasEntries.push([prefix, normalizeRelPath(targetDir)]);
       }
     }
   }
   if (isConfigured(config.aliasPrefix) && !aliasEntries.some(([p]) => p === config.aliasPrefix)) {
-    aliasEntries.push([config.aliasPrefix, config.srcDir.replace(/\/+$/, "")]);
+    aliasEntries.push([config.aliasPrefix, normalizeRelPath(config.srcDir)]);
   }
   aliasEntries.sort((a, b) => b[0].length - a[0].length);
   const forbiddenTargets = b.forbiddenTargets ?? [];
@@ -581,7 +587,7 @@ function checkBoundary(config) {
   };
 
   const matchesForbiddenTarget = (target, ng) => {
-    const normalizedNg = ng.replace(/\/$/, "");
+    const normalizedNg = normalizeRelPath(ng);
     if (!normalizedNg) return false;
     if (normalizedNg.includes("/")) {
       return target === normalizedNg || target.startsWith(`${normalizedNg}/`);
@@ -851,7 +857,7 @@ function checkSdd(config) {
   for (const entry of sliceEntries) {
     const sliceName = entry.name;
     const dirAbs = path.join(sliceAbs, sliceName);
-    const relDir = `${sliceDirRel.replace(/\/$/, "")}/${sliceName}`;
+    const relDir = `${normalizeRelPath(sliceDirRel)}/${sliceName}`;
 
     // 1. SPEC.md 存在・行数チェック
     const specPath = path.join(dirAbs, specName);

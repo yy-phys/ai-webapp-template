@@ -104,7 +104,13 @@ const outPath = new URL("AGENTS.md", root);
 if (isCheck) {
   const current = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : "";
   if (current !== output) {
-    console.error("[sync-ai-rules] ERROR: AGENTS.md is out of sync. Run: node scripts/sync-ai-rules.mjs");
+    if (current.replace(/\r\n/g, "\n") === output) {
+      console.error(
+        "[sync-ai-rules] ERROR: AGENTS.md uses CRLF line endings (LF required). Run: node scripts/sync-ai-rules.mjs"
+      );
+    } else {
+      console.error("[sync-ai-rules] ERROR: AGENTS.md is out of sync. Run: node scripts/sync-ai-rules.mjs");
+    }
     process.exit(1);
   }
   process.exit(0);

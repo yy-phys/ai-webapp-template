@@ -62,8 +62,8 @@
 
 ### 正規表現ベース解析の対応範囲と限界
 依存ゼロ・高速実行を維持するため、`boundary` ステージは AST パーサを使わず非バックトラック正規表現で静的 import/export を抽出しています。
-- **対象構文:** ESM の `import "..."`、`import/export [type] ... from "..."`、静的文字列引数の `import("...")`
-- **既知の限界:** CommonJS の `require()`、変数・テンプレートリテラルによる動的 `import()`、文字列リテラル内部に書かれた疑似 `import ... from "..."` は精密に解析できません。これらを厳密に検査したい場合は、プロジェクト側の ESLint（`import/no-restricted-paths` 等）を併用してください。
+- **対象構文:** ESM の `import "..."`、`import/export [type] ... from "..."`、静的文字列引数の `import("...")`（標準対象ファイルは `.ts` / `.tsx` / `.js` / `.jsx`）
+- **既知の限界:** CommonJS の `require()`、変数・テンプレートリテラルによる動的 `import()`、文字列リテラル内部に書かれた疑似 `import ... from "..."`、および単一ファイルコンポーネント（`.vue` / `.svelte` / `.astro`）の `<script>` ブロック抽出や JSX テキスト内の特殊な `/` 並びは精密に解析できません。これらを厳密に検査したい場合は、プロジェクト側の ESLint（`import/no-restricted-paths` 等）や `customChecks` を併用してください。
 
 ---
 
@@ -89,6 +89,80 @@ node scripts/verify-full.mjs
 
 # 実行されるコマンド列の確認（実行せず表示のみ）
 node scripts/verify-task.mjs --changed --dry-run
+```
+
+### 参考：確定済み `harness.config.json` サンプル（フルスタック TypeScript 構成例）
+
+初回ブートストラップ時にプレースホルダを確定させる際の参考構成です（不要ステップや非採用ツールは `null` に設定します）。
+
+```json
+{
+  "srcDir": "src",
+  "aliasPrefix": "@/",
+  "aliases": {},
+  "sourceExtensions": [".ts", ".tsx", ".js", ".jsx"],
+  "boundary": {
+    "sliceDir": "src/features",
+    "publicApiFiles": ["index.ts", "server.ts"],
+    "sharedDir": "src/shared",
+    "sharedUiDir": "src/shared/ui",
+    "sharedDomainDir": "src/shared/domain",
+    "sharedUiForbiddenDirs": ["src/shared/db"],
+    "appDir": "src/app",
+    "forbiddenTargets": ["_archive"]
+  },
+  "sdd": {
+    "productSpecPath": "docs/PRODUCT_SPEC.md",
+    "specFileName": "SPEC.md",
+    "maxSpecLines": 50,
+    "unitTestRegex": "\\.(test|spec)\\.(ts|tsx|js|jsx)$",
+    "e2eTestRegex": "\\.e2e\\.(ts|tsx|js|jsx)$",
+    "requireUnitTest": true,
+    "requireE2eTest": true,
+    "e2eExemptSlices": ["calc-core"]
+  },
+  "uiCatalog": {
+    "enabled": true,
+    "dir": "src/shared/ui",
+    "catalogFile": "src/shared/ui/index.ts",
+    "ignoreRegex": "(index\\.|\\.(test|spec|e2e|stories)\\.|\\.d\\.ts$)"
+  },
+  "e2eHygiene": {
+    "dirs": ["src/features", "e2e"],
+    "fileRegex": "\\.e2e\\.(ts|tsx|js|jsx)$"
+  },
+  "deps": {
+    "manifest": "package.json",
+    "allowPrerelease": []
+  },
+  "customChecks": [],
+  "verify": {
+    "fullTriggerPaths": ["prisma/schema.prisma"],
+    "task": [
+      { "name": "harness", "cmd": "node scripts/check-harness.mjs" },
+      { "name": "static", "cmd": "pnpm exec tsc --noEmit && pnpm exec eslint ." },
+      {
+        "name": "unit",
+        "cmd": "pnpm exec vitest run src/features/{slice}",
+        "cmdWhenNoSlice": "pnpm exec vitest run"
+      },
+      {
+        "name": "e2e-slice",
+        "cmd": "pnpm exec playwright test src/features/{slice}",
+        "cmdWhenNoSlice": null,
+        "skipIfE2eExempt": true
+      },
+      { "name": "e2e-smoke", "cmd": "pnpm exec playwright test e2e/smoke.e2e.ts" }
+    ],
+    "full": [
+      { "name": "harness", "cmd": "node scripts/check-harness.mjs" },
+      { "name": "static", "cmd": "pnpm exec tsc --noEmit && pnpm exec eslint ." },
+      { "name": "unit", "cmd": "pnpm exec vitest run" },
+      { "name": "e2e", "cmd": "pnpm exec playwright test" },
+      { "name": "modern-web", "cmd": null }
+    ]
+  }
+}
 ```
 
 ---

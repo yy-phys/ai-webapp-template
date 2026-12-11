@@ -20,6 +20,7 @@ const CONFIG_PATH = path.join(ROOT, "harness.config.json");
 const PLACEHOLDER_RE = /\{\{[A-Z0-9_]+\}\}/;
 
 const toPosix = (p) => p.split(path.sep).join("/").replace(/^\.\//, "");
+const normalizeRelPath = (p) => p.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
 const isConfigured = (val) =>
   typeof val === "string" && val.trim().length > 0 && val.trim() !== "該当なし" && !PLACEHOLDER_RE.test(val);
 
@@ -39,7 +40,7 @@ function validateSliceName(name) {
 }
 
 function runGitLines(gitArgs) {
-  const res = spawnSync("git", gitArgs, { cwd: ROOT, encoding: "utf8" });
+  const res = spawnSync("git", ["-c", "core.quotepath=false", ...gitArgs], { cwd: ROOT, encoding: "utf8" });
   if (res.error) {
     fail(`git の実行に失敗しました: ${res.error.message}`);
   }
@@ -93,15 +94,21 @@ function collectChangedFiles() {
 
 function classifyChanges(changedFiles, config) {
   const b = config.boundary ?? {};
-  const slicePrefix = isConfigured(b.sliceDir) ? `${b.sliceDir.replace(/\/$/, "")}/` : null;
+  const sliceNorm = isConfigured(b.sliceDir) ? normalizeRelPath(b.sliceDir) : null;
+  const slicePrefix = sliceNorm ? `${sliceNorm}/` : null;
   const fullTriggerPrefixes = [b.sharedDir, b.sharedUiDir, b.sharedDomainDir, b.appDir, "scripts/project-checks"]
     .filter(isConfigured)
-    .map((d) => `${d.replace(/\/$/, "")}/`);
+    .map(normalizeRelPath)
+    .filter(Boolean)
+    .map((d) => `${d}/`);
 
   if (Array.isArray(config.verify?.fullTriggerPaths)) {
     for (const p of config.verify.fullTriggerPaths) {
       if (isConfigured(p)) {
-        fullTriggerPrefixes.push(p.endsWith("/") ? p : `${p}/`);
+        const norm = normalizeRelPath(p);
+        if (norm) {
+          fullTriggerPrefixes.push(`${norm}/`);
+        }
       }
     }
   }
@@ -116,7 +123,7 @@ function classifyChanges(changedFiles, config) {
     "yarn.lock",
     "bun.lock",
     "bun.lockb",
-    ...(isConfigured(manifestFile) ? [manifestFile] : []),
+    ...(isConfigured(manifestFile) ? [normalizeRelPath(manifestFile)] : []),
   ]);
   const rootConfigRe =
     /^(?:tsconfig(?:\.[^/]+)?\.json|(?:eslint|prettier|vitest|jest|playwright|vite|next|nuxt|svelte|astro|remix|tailwind|postcss|drizzle|prisma)\.config\.[^/]+|biome\.jsonc?|\.eslintrc(?:\.[^/]+)?)$/;
@@ -230,12 +237,12 @@ if (changedMode) {
   }
 } else if (explicitSlice !== null) {
   if (isConfigured(config.boundary?.sliceDir)) {
-    const sliceRoot = path.join(ROOT, config.boundary.sliceDir);
+    const sliceRoot = path.join(ROOT, normalizeRelPath(config.boundary.sliceDir));
     const targetDir = path.join(sliceRoot, explicitSlice);
-    if (fs.existsSync(sliceRoot) && !fs.existsSync(targetDir)) {
+    if (fs.existsSync(sliceRoot) && (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory())) {
       fail(
-        `スライス '${explicitSlice}' が ${config.boundary.sliceDir} 配下に見つかりません`,
-        `${config.boundary.sliceDir} 配下に存在するスライス名を指定してください`
+        `スライス '${explicitSlice}' が ${config.boundary.sliceDir} 配下にディレクトリとして見つかりません`,
+        `${config.boundary.sliceDir} 配下に存在するスライスディレクトリ名を指定してください`
       );
     }
   }
