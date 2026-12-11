@@ -249,6 +249,7 @@ if (!Array.isArray(steps) || steps.length === 0) {
     "harness.config.json の verify.task に直列実行する検証ステップを配列で設定してください"
   );
 }
+const e2eExemptSlices = new Set(Array.isArray(config.sdd?.e2eExemptSlices) ? config.sdd.e2eExemptSlices : []);
 
 const startedAll = Date.now();
 console.log(
@@ -259,6 +260,7 @@ for (let i = 0; i < steps.length; i++) {
   const step = typeof steps[i] === "string" ? { name: `step-${i + 1}`, cmd: steps[i] } : steps[i];
   const name = step?.name || `step-${i + 1}`;
   const hasTargets = targetSlices.length > 0;
+  const skipIfE2eExempt = step?.skipIfE2eExempt === true;
   const rawCmd = hasTargets ? step?.cmd : (step?.cmdWhenNoSlice ?? step?.cmd);
 
   if (rawCmd === null || rawCmd === undefined || String(rawCmd).trim() === "" || String(rawCmd).trim() === "該当なし") {
@@ -283,9 +285,17 @@ for (let i = 0; i < steps.length; i++) {
     }
     for (const slice of targetSlices) {
       const label = targetSlices.length > 1 ? `${name}:${slice}` : name;
+      if (skipIfE2eExempt && e2eExemptSlices.has(slice)) {
+        console.log(`[SKIP] ${label} (sdd.e2eExemptSlices)`);
+        continue;
+      }
       executeCommand(label, cmdText.replaceAll("{slice}", slice));
     }
   } else {
+    if (skipIfE2eExempt && hasTargets && targetSlices.every((slice) => e2eExemptSlices.has(slice))) {
+      console.log(`[SKIP] ${name} (sdd.e2eExemptSlices)`);
+      continue;
+    }
     executeCommand(name, cmdText);
   }
 }

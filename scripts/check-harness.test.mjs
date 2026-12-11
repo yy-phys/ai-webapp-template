@@ -477,6 +477,23 @@ test("pre-commit: blocks Core Rules edits while allowing Project Configuration e
     const coreCommit = git(["commit", "-m", "chore: try core edit"]);
     assert.equal(coreCommit.status, 1);
     assert.match(coreCommit.stderr, /Direct modification of Core Rules \/ harness file\(s\) is blocked/);
+    assert.equal(git(["reset", "--hard", "HEAD"]).status, 0);
+
+    // 3. Unstaged PRODUCT_SPEC.md / scripts/project-checks changes must be blocked
+    fs.appendFileSync(path.join(dir, "README.md"), "- staged change\n", "utf8");
+    assert.equal(git(["add", "README.md"]).status, 0);
+    fs.appendFileSync(path.join(dir, "docs/PRODUCT_SPEC.md"), "- unstaged spec\n", "utf8");
+    const unstagedSpecCommit = git(["commit", "-m", "docs: partial stage with unstaged spec"]);
+    assert.equal(unstagedSpecCommit.status, 1);
+    assert.match(unstagedSpecCommit.stderr, /Unstaged changes in .*docs\/PRODUCT_SPEC\.md/);
+    assert.equal(git(["checkout", "--", "docs/PRODUCT_SPEC.md"]).status, 0);
+
+    // 4. Other unstaged working-tree changes should warn (not block) during commit
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "src/wip.ts"), "export const wip = 1;\n", "utf8");
+    const warnCommit = git(["commit", "-m", "docs: update readme with unstaged wip file"]);
+    assert.equal(warnCommit.status, 0, warnCommit.stderr);
+    assert.match(warnCommit.stderr, /WARNING: Unstaged working-tree changes detected/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -899,6 +916,103 @@ test("pre-commit: blocks renaming protected Core Rules files even when diff.rena
   }
 });
 
+test("verify-task: skips steps marked skipIfE2eExempt for sdd.e2eExemptSlices", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(
+      baseConfig({
+        sdd: { e2eExemptSlices: ["calc-core"] },
+        verify: {
+          task: [
+            {
+              name: "unit",
+              cmd: `${process.execPath} -e "console.log('RUN:unit:{slice}')"`,
+              cmdWhenNoSlice: `${process.execPath} -e "console.log('RUN:unit:all')"`,
+            },
+            {
+              name: "e2e-slice",
+              cmd: `${process.execPath} -e "console.log('RUN:e2e:{slice}')"`,
+              cmdWhenNoSlice: null,
+              skipIfE2eExempt: true,
+            },
+            {
+              name: "e2e-smoke-opt",
+              cmd: `${process.execPath} -e "console.log('RUN:smoke-opt')"`,
+              skipIfE2eExempt: true,
+            },
+            {
+              name: "e2e-smoke",
+              cmd: `${process.execPath} -e "console.log('RUN:smoke')"`,
+            },
+          ],
+          full: [{ name: "full-all", cmd: `${process.execPath} -e "console.log('RUN:full')"` }],
+        },
+      })
+    ),
+    "src/features/calc-core/index.ts": "export const calc = 1;\n",
+    "src/features/orders/index.ts": "export const order = 1;\n",
+  });
+  try {
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    assert.equal(git(["add", "-A"]).status, 0);
+    assert.equal(git(["commit", "-m", "initial"]).status, 0);
+
+    // 1. Explicit exempt slice skips skipIfE2eExempt steps while still running unit + standard smoke
+    const exemptRes = runNode(VERIFY_TASK, dir, ["calc-core"]);
+    assert.equal(exemptRes.status, 0, exemptRes.stderr);
+    assert.match(exemptRes.stdout, /^RUN:unit:calc-core$/m);
+    assert.match(exemptRes.stdout, /\[SKIP\] e2e-slice \(sdd\.e2eExemptSlices\)/);
+    assert.match(exemptRes.stdout, /\[SKIP\] e2e-smoke-opt \(sdd\.e2eExemptSlices\)/);
+    assert.doesNotMatch(exemptRes.stdout, /RUN:e2e:calc-core/);
+    assert.doesNotMatch(exemptRes.stdout, /RUN:smoke-opt/);
+    assert.match(exemptRes.stdout, /^RUN:smoke$/m);
+
+    // 2. Mixed --changed (exempt + UI slice) skips only the exempt slice E2E and runs UI slice + smoke-opt
+    fs.appendFileSync(path.join(dir, "src/features/calc-core/index.ts"), "export const c2 = 2;\n", "utf8");
+    fs.appendFileSync(path.join(dir, "src/features/orders/index.ts"), "export const o2 = 2;\n", "utf8");
+    const mixedRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(mixedRes.status, 0, mixedRes.stderr);
+    assert.match(mixedRes.stdout, /^RUN:unit:calc-core$/m);
+    assert.match(mixedRes.stdout, /^RUN:unit:orders$/m);
+    assert.match(mixedRes.stdout, /\[SKIP\] e2e-slice:calc-core \(sdd\.e2eExemptSlices\)/);
+    assert.doesNotMatch(mixedRes.stdout, /RUN:e2e:calc-core/);
+    assert.match(mixedRes.stdout, /^RUN:e2e:orders$/m);
+    assert.match(mixedRes.stdout, /^RUN:smoke-opt$/m);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("boundary: blocks reverse dependencies from standalone sharedUiDir and sharedDomainDir outside sharedDir", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(
+      baseConfig({
+        boundary: {
+          sharedDir: "src/shared",
+          sharedUiDir: "src/components/ui",
+          sharedDomainDir: "src/domain",
+        },
+      })
+    ),
+    "src/app/router.ts": "export const router = 1;\n",
+    "src/features/alpha/index.ts": "export const alpha = 1;\n",
+    "src/components/ui/Card.tsx": 'import { alpha } from "../../features/alpha";\nexport const Card = () => alpha;\n',
+    "src/domain/order.ts": 'import { router } from "../app/router";\nexport const order = router;\n',
+  });
+  try {
+    const res = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /共有領域 \(src\/components\/ui\) はスライス\/アプリ層へ依存できません/);
+    assert.match(res.stderr, /共有領域 \(src\/domain\) はスライス\/アプリ層へ依存できません/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("template integrity: harness.config.json, pre-commit syntax, and Core Rules protection lists stay in sync", () => {
   const repoRoot = path.resolve(SCRIPT_DIR, "..");
 
@@ -907,6 +1021,8 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
   const parsedConfig = JSON.parse(rawConfig);
   assert.ok(Array.isArray(parsedConfig.verify?.task) && parsedConfig.verify.task.length > 0);
   assert.ok(Array.isArray(parsedConfig.verify?.full) && parsedConfig.verify.full.length > 0);
+  const e2eSliceStep = parsedConfig.verify.task.find((s) => s && typeof s === "object" && s.name === "e2e-slice");
+  assert.equal(e2eSliceStep?.skipIfE2eExempt, true);
   const bootstrapExists = fs.existsSync(path.join(repoRoot, "BOOTSTRAP.md"));
   assert.equal(Boolean(parsedConfig._initRequired), bootstrapExists);
 
@@ -915,11 +1031,12 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
   const shCheck = spawnSync("sh", ["-n", hookPath], { encoding: "utf8" });
   assert.equal(shCheck.status, 0, shCheck.stderr);
 
-  // 3. Core Rules protected file lists must match across 00-core-immutable.md, pre-commit, ci.yml (and BOOTSTRAP.md if present)
-  const extractPipeCase = (filePath) => {
+  // 3. Core Rules and Project Config lists must stay in sync across docs, pre-commit, and ci.yml
+  const extractPipeCase = (filePath, firstEntryPattern) => {
     const text = fs.readFileSync(filePath, "utf8");
-    const m = text.match(/^\s*(\.ai-rules\/00-core-immutable\.md(?:\|[^\s)]+)+)\)\s*$/m);
-    assert.ok(m, `Could not find Core Rules case list in ${filePath}`);
+    const re = new RegExp(`^\\s*(${firstEntryPattern}(?:\\|[^\\s)]+)+)\\)\\s*$`, "m");
+    const m = text.match(re);
+    assert.ok(m, `Could not find case list starting with ${firstEntryPattern} in ${filePath}`);
     return m[1].split("|").sort();
   };
   const extractBackticksOnLine = (filePath, markerRe, exclude = []) => {
@@ -932,8 +1049,11 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
     return [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]).filter((p) => !excludeSet.has(p)).sort();
   };
 
-  const preCommitList = extractPipeCase(hookPath);
-  const ciList = extractPipeCase(path.join(repoRoot, ".github/workflows/ci.yml"));
+  const ciPath = path.join(repoRoot, ".github/workflows/ci.yml");
+  const preCommitList = extractPipeCase(hookPath, "\\.ai-rules\\/00-core-immutable\\.md");
+  const ciList = extractPipeCase(ciPath, "\\.ai-rules\\/00-core-immutable\\.md");
+  const preCommitConfigList = extractPipeCase(hookPath, "\\.ai-rules\\/10-project-config\\.md");
+  const ciConfigList = extractPipeCase(ciPath, "\\.ai-rules\\/10-project-config\\.md");
   const coreDocList = extractBackticksOnLine(
     path.join(repoRoot, ".ai-rules/00-core-immutable.md"),
     /対象:.*\.ai-rules\/00-core-immutable\.md/,
@@ -941,6 +1061,7 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
   );
 
   assert.deepEqual(ciList, preCommitList, "ci.yml Core Rules list must match .githooks/pre-commit");
+  assert.deepEqual(ciConfigList, preCommitConfigList, "ci.yml Project Config list must match .githooks/pre-commit");
   assert.deepEqual(coreDocList, preCommitList, "00-core-immutable.md Core Rules list must match .githooks/pre-commit");
 
   if (bootstrapExists) {

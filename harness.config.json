@@ -52,7 +52,8 @@
       {
         "name": "e2e-slice",
         "cmd": "{{SLICE_E2E_CMD}}",
-        "cmdWhenNoSlice": null
+        "cmdWhenNoSlice": null,
+        "skipIfE2eExempt": true
       },
       {
         "name": "e2e-smoke",

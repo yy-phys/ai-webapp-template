@@ -615,6 +615,11 @@ function checkBoundary(config) {
     const fromSlice = getSliceName(relFile);
     const isShared = sharedPrefix ? relFile.startsWith(sharedPrefix) : false;
     const isSharedUi = sharedUiPrefix ? relFile.startsWith(sharedUiPrefix) : false;
+    const isSharedDomain = sharedDomainNorm
+      ? relFile === sharedDomainNorm || relFile.startsWith(`${sharedDomainNorm}/`)
+      : false;
+    const isAnyShared = isShared || isSharedUi || isSharedDomain;
+    const sharedLayerLabel = isShared ? b.sharedDir : isSharedUi ? b.sharedUiDir : b.sharedDomainDir;
 
     importRe.lastIndex = 0;
     let m;
@@ -635,11 +640,12 @@ function checkBoundary(config) {
         }
       }
 
-      if (!problem && isShared) {
-        const dependsOnSlice = slicePrefix && target.startsWith(slicePrefix);
+      if (!problem && isAnyShared) {
+        const dependsOnSlice =
+          slicePrefix && (target === slicePrefix.slice(0, -1) || target.startsWith(slicePrefix));
         const dependsOnApp = matchesApp(target);
         if (dependsOnSlice || dependsOnApp) {
-          problem = `共有領域 (${b.sharedDir}) はスライス/アプリ層へ依存できません (${specifier})`;
+          problem = `共有領域 (${sharedLayerLabel}) はスライス/アプリ層へ依存できません (${specifier})`;
           fix = `依存方向を逆転させるか、共通型・インターフェースを共有領域へ移動してください`;
         }
       }

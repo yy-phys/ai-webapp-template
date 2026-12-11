@@ -116,6 +116,44 @@ jobs:
             exit 1
           fi
 
+      - name: Report Project Configuration changes on PR
+        if: steps.state.outputs.initialized == 'true' && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          config_hits="$(
+            git diff --no-renames --name-only "${BASE_SHA}...HEAD" | while IFS= read -r file; do
+              case "$file" in
+                .ai-rules/10-project-config.md|harness.config.json|.github/workflows/ci.yml|scripts/project-checks/*)
+                  printf '%s\n' "$file"
+                  ;;
+              esac
+            done
+          )"
+          if [ -n "$config_hits" ]; then
+            echo "[CI] NOTICE: Pull request modifies Project Configuration file(s):"
+            printf '%s\n' "$config_hits" | sed 's/^/  - /'
+            ci_touched="false"
+            if printf '%s\n' "$config_hits" | grep -qx '.github/workflows/ci.yml'; then
+              ci_touched="true"
+              echo "::warning file=.github/workflows/ci.yml::CI workflow modified. Verify Core Rules protection and verification gates remain intact."
+            fi
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Project Configuration Changed (Human Review Recommended)"
+                echo ""
+                echo "The following Project Configuration file(s) were modified in this PR:"
+                printf '%s\n' "$config_hits" | sed 's/^/- `/; s/$/`/'
+                echo ""
+                echo "- Verify the change reason, impact scope, and rollback plan are agreed."
+                if [ "$ci_touched" = "true" ]; then
+                  echo "- **CI Workflow Modified:** Confirm \`Protect Core Rules on PR\`, Gitleaks scan, and \`verify:full\` gates remain intact."
+                fi
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
   verify-full:
     name: Full Verification (verify:full)
     needs: harness

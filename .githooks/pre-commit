@@ -9,10 +9,10 @@ if [ "${ALLOW_IMMUTABLE_EDIT:-0}" = "1" ]; then
   exit 0
 fi
 
-# 2. ルール・設定ファイルの未ステージ変更を拒否（部分ステージによる不整合防止）
-unstaged="$(git status --porcelain -- .ai-rules AGENTS.md harness.config.json .github/workflows/ci.yml | awk 'substr($0, 2, 1) != " "')"
+# 2. ルール・設定・仕様・カスタムハーネスの未ステージ変更を拒否（部分ステージによる不整合防止）
+unstaged="$(git status --porcelain -- .ai-rules AGENTS.md harness.config.json .github/workflows/ci.yml docs/PRODUCT_SPEC.md scripts/project-checks | awk 'substr($0, 2, 1) != " "')"
 if [ -n "$unstaged" ]; then
-  echo "[pre-commit] ERROR: Unstaged changes in .ai-rules/, AGENTS.md, harness.config.json, or .github/workflows/ci.yml:" >&2
+  echo "[pre-commit] ERROR: Unstaged changes in .ai-rules/, AGENTS.md, harness.config.json, .github/workflows/ci.yml, docs/PRODUCT_SPEC.md, or scripts/project-checks/:" >&2
   echo "$unstaged" >&2
   exit 1
 fi
@@ -64,6 +64,10 @@ if [ -n "$config_hits" ]; then
 fi
 
 # 6. 軽量ハーネス一括チェック（ルール同期・依存・境界・SDD・UIカタログ・E2E衛生）
+other_unstaged="$(git status --porcelain | awk 'substr($0, 2, 1) != " "')"
+if [ -n "$other_unstaged" ]; then
+  echo "[pre-commit] WARNING: Unstaged working-tree changes detected; check-harness validates the working tree, not only staged content." >&2
+fi
 if ! command -v node >/dev/null 2>&1; then
   echo "[pre-commit] ERROR: 'node' command not found in PATH." >&2
   echo "  Install Node.js 20+ and ensure it is available in non-interactive shells (e.g. nvm/fnm/volta or GUI Git client PATH)." >&2
