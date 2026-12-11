@@ -961,7 +961,14 @@ test("verify-task: skips steps marked skipIfE2eExempt for sdd.e2eExemptSlices", 
     assert.equal(git(["add", "-A"]).status, 0);
     assert.equal(git(["commit", "-m", "initial"]).status, 0);
 
-    // 1. Explicit exempt slice skips skipIfE2eExempt steps while still running unit + standard smoke
+    // 1. No-slice execution skips cmdWhenNoSlice: null instead of falling back to cmd with {slice}
+    const noSliceRes = runNode(VERIFY_TASK, dir);
+    assert.equal(noSliceRes.status, 0, noSliceRes.stderr);
+    assert.match(noSliceRes.stdout, /^RUN:unit:all$/m);
+    assert.match(noSliceRes.stdout, /\[SKIP\] e2e-slice$/m);
+    assert.match(noSliceRes.stdout, /^RUN:smoke$/m);
+
+    // 2. Explicit exempt slice skips skipIfE2eExempt steps while still running unit + standard smoke
     const exemptRes = runNode(VERIFY_TASK, dir, ["calc-core"]);
     assert.equal(exemptRes.status, 0, exemptRes.stderr);
     assert.match(exemptRes.stdout, /^RUN:unit:calc-core$/m);
@@ -971,7 +978,7 @@ test("verify-task: skips steps marked skipIfE2eExempt for sdd.e2eExemptSlices", 
     assert.doesNotMatch(exemptRes.stdout, /RUN:smoke-opt/);
     assert.match(exemptRes.stdout, /^RUN:smoke$/m);
 
-    // 2. Mixed --changed (exempt + UI slice) skips only the exempt slice E2E and runs UI slice + smoke-opt
+    // 3. Mixed --changed (exempt + UI slice) skips only the exempt slice E2E and runs UI slice + smoke-opt
     fs.appendFileSync(path.join(dir, "src/features/calc-core/index.ts"), "export const c2 = 2;\n", "utf8");
     fs.appendFileSync(path.join(dir, "src/features/orders/index.ts"), "export const o2 = 2;\n", "utf8");
     const mixedRes = runNode(VERIFY_TASK, dir, ["--changed"]);
@@ -1050,10 +1057,10 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
   };
 
   const ciPath = path.join(repoRoot, ".github/workflows/ci.yml");
-  const preCommitList = extractPipeCase(hookPath, "\\.ai-rules\\/00-core-immutable\\.md");
-  const ciList = extractPipeCase(ciPath, "\\.ai-rules\\/00-core-immutable\\.md");
-  const preCommitConfigList = extractPipeCase(hookPath, "\\.ai-rules\\/10-project-config\\.md");
-  const ciConfigList = extractPipeCase(ciPath, "\\.ai-rules\\/10-project-config\\.md");
+  const preCommitList = extractPipeCase(hookPath, "\\.ai-rules/00-core-immutable\\.md");
+  const ciList = extractPipeCase(ciPath, "\\.ai-rules/00-core-immutable\\.md");
+  const preCommitConfigList = extractPipeCase(hookPath, "\\.ai-rules/10-project-config\\.md");
+  const ciConfigList = extractPipeCase(ciPath, "\\.ai-rules/10-project-config\\.md");
   const coreDocList = extractBackticksOnLine(
     path.join(repoRoot, ".ai-rules/00-core-immutable.md"),
     /対象:.*\.ai-rules\/00-core-immutable\.md/,

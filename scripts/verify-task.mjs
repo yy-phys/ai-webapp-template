@@ -261,7 +261,8 @@ for (let i = 0; i < steps.length; i++) {
   const name = step?.name || `step-${i + 1}`;
   const hasTargets = targetSlices.length > 0;
   const skipIfE2eExempt = step?.skipIfE2eExempt === true;
-  const rawCmd = hasTargets ? step?.cmd : (step?.cmdWhenNoSlice ?? step?.cmd);
+  const hasNoSliceOverride = Boolean(step && typeof step === "object" && Object.hasOwn(step, "cmdWhenNoSlice"));
+  const rawCmd = hasTargets ? step?.cmd : (hasNoSliceOverride ? step.cmdWhenNoSlice : step?.cmd);
 
   if (rawCmd === null || rawCmd === undefined || String(rawCmd).trim() === "" || String(rawCmd).trim() === "該当なし") {
     console.log(`[SKIP] ${name}`);

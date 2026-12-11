@@ -135,10 +135,12 @@ jobs:
             echo "[CI] NOTICE: Pull request modifies Project Configuration file(s):"
             printf '%s\n' "$config_hits" | sed 's/^/  - /'
             ci_touched="false"
-            if printf '%s\n' "$config_hits" | grep -qx '.github/workflows/ci.yml'; then
-              ci_touched="true"
-              echo "::warning file=.github/workflows/ci.yml::CI workflow modified. Verify Core Rules protection and verification gates remain intact."
-            fi
+            case $'\n'"$config_hits"$'\n' in
+              *$'\n.github/workflows/ci.yml\n'*)
+                ci_touched="true"
+                echo "::warning file=.github/workflows/ci.yml::CI workflow modified. Verify Core Rules protection and verification gates remain intact."
+                ;;
+            esac
             if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
               {
                 echo "### Project Configuration Changed (Human Review Recommended)"
