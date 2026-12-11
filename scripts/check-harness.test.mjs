@@ -503,6 +503,34 @@ test("pre-commit: blocks Core Rules edits while allowing Project Configuration e
     const warnCommit = git(["commit", "-m", "docs: update readme with unstaged wip file"]);
     assert.equal(warnCommit.status, 0, warnCommit.stderr);
     assert.match(warnCommit.stderr, /WARNING: Unstaged working-tree changes detected/);
+    fs.rmSync(path.join(dir, "src/wip.ts"));
+
+    // 5. Initialized app with ALLOW_IMMUTABLE_EDIT=1 bypasses Core lock only and still runs check-harness
+    fs.writeFileSync(path.join(dir, ".ai-rules/00-core-immutable.md"), "# Core\n- intentional human update\n", "utf8");
+    assert.equal(git(["add", ".ai-rules/00-core-immutable.md"]).status, 0);
+    const bypassDesyncCommit = git(["commit", "-m", "chore: core edit without sync"], {
+      ALLOW_IMMUTABLE_EDIT: "1",
+    });
+    assert.equal(bypassDesyncCommit.status, 1);
+    assert.match(bypassDesyncCommit.stderr, /ALLOW_IMMUTABLE_EDIT=1 detected: bypassing Core Rules lock/);
+    assert.match(bypassDesyncCommit.stderr, /AGENTS\.md is out of sync/);
+
+    assert.equal(runNode(path.join(dir, "scripts/sync-ai-rules.mjs"), dir).status, 0);
+    assert.equal(git(["add", ".ai-rules/00-core-immutable.md", "AGENTS.md"]).status, 0);
+    const bypassSyncedCommit = git(["commit", "-m", "chore: intentional core edit"], {
+      ALLOW_IMMUTABLE_EDIT: "1",
+    });
+    assert.equal(bypassSyncedCommit.status, 0, bypassSyncedCommit.stderr);
+    assert.match(bypassSyncedCommit.stderr, /ALLOW_IMMUTABLE_EDIT=1 detected: bypassing Core Rules lock/);
+
+    // 6. Template maintenance mode (BOOTSTRAP.md present) still bypasses all checks with ALLOW_IMMUTABLE_EDIT=1
+    fs.writeFileSync(path.join(dir, "BOOTSTRAP.md"), "# Template Bootstrap\n", "utf8");
+    assert.equal(git(["add", "BOOTSTRAP.md"]).status, 0);
+    const templateBypassCommit = git(["commit", "-m", "chore: template maintenance"], {
+      ALLOW_IMMUTABLE_EDIT: "1",
+    });
+    assert.equal(templateBypassCommit.status, 0, templateBypassCommit.stderr);
+    assert.match(templateBypassCommit.stderr, /ALLOW_IMMUTABLE_EDIT=1 detected \(template mode\)/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1159,5 +1187,18 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
       /編集禁止（Core Rules）:/
     );
     assert.deepEqual(bootstrapList, preCommitList, "BOOTSTRAP.md Core Rules list must match .githooks/pre-commit");
+
+    assert.ok(fs.existsSync(path.join(repoRoot, "LICENSE")), "LICENSE must exist in template repository");
+    const codeownersPath = path.join(repoRoot, ".github/CODEOWNERS");
+    assert.ok(fs.existsSync(codeownersPath), ".github/CODEOWNERS template must exist in template repository");
+    const codeownersText = fs.readFileSync(codeownersPath, "utf8");
+    for (const protectedPath of [...preCommitList, ".github/workflows/ci.yml", ".github/CODEOWNERS"]) {
+      const escaped = protectedPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      assert.match(
+        codeownersText,
+        new RegExp(`^#?\\s*/${escaped}\\s+\\S+`, "m"),
+        `.github/CODEOWNERS must include entry for /${protectedPath}`
+      );
+    }
   }
 });

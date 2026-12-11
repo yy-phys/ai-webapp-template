@@ -8,3 +8,4 @@ docs/*.md text eol=lf
 scripts/*.mjs text eol=lf
 harness.config.json text eol=lf
 .github/workflows/*.yml text eol=lf
+.github/CODEOWNERS text eol=lf

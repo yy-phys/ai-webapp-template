@@ -35,6 +35,7 @@
 | `scripts/verify-full.mjs` | `harness.config.json` の `verify.full` を単一Nodeプロセスで直列実行 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `.githooks/pre-commit` | Core Rules ロック・Project Config 変更通知・未ステージ設定/仕様ブロック＆作業ツリー警告・`check-harness.mjs` 実行 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `.github/workflows/ci.yml` | シークレットスキャン（`gitleaks`）＋ハーネス自己テスト＋ `check:harness` ＋ PR時 Core Rules 変更保護（`allow-core-edit` ラベル時のみ許可）＆ Project Config 変更サマリー通知＋ `verify:full` CI | **Project Config**（合意のうえ更新可） | 構成変更時に更新 |
+| `.github/CODEOWNERS` | Core Rules・CI ワークフロー・Project Config の人間レビュー必須化用ひな形（初期状態はコメントアウト） | 任意設定 | 利用時にハンドル置換＆コメント解除（不要なら放置・削除可） |
 | `README.md` | テンプレート最小案内（初期化時にアプリ説明書へ全面書き換え） | アプリ説明書 | アプリ説明書として継続更新 |
 
 ---
@@ -62,14 +63,14 @@
 
 ### 正規表現ベース解析の対応範囲と限界
 依存ゼロ・高速実行を維持するため、`boundary` ステージは AST パーサを使わず非バックトラック正規表現で静的 import/export を抽出しています。
-- **対象構文:** ESM の `import "..."`、`import/export [type] ... from "..."`、静的文字列引数の `import("...")`（標準対象ファイルは `.ts` / `.tsx` / `.js` / `.jsx`）
+- **対象構文・走査範囲:** ESM の `import "..."`、`import/export [type] ... from "..."`、静的文字列引数の `import("...")`（標準対象ファイルは `srcDir` 配下の `.ts` / `.tsx` / `.js` / `.jsx`）。`srcDir` 配下のみを走査するため、Next.js App Router 等を含めアプリコードは `src/` 配下へ集約する構成を標準推奨とします（`srcDir: "."` とするとルート設定ファイル等も走査対象になります）。
 - **既知の限界:** CommonJS の `require()`、変数・テンプレートリテラルによる動的 `import()`、文字列リテラル内部に書かれた疑似 `import ... from "..."`、および単一ファイルコンポーネント（`.vue` / `.svelte` / `.astro`）の `<script>` ブロック抽出や JSX テキスト内の特殊な `/` 並びは精密に解析できません。これらを厳密に検査したい場合は、プロジェクト側の ESLint（`import/no-restricted-paths` 等）や `customChecks` を併用してください。
 
 ---
 
 ## 4. 検証ランナー（`verify:task` / `verify:full`）の仕組み
 
-パッケージマネージャの多重ネスト（`pnpm run A && pnpm run B`）によるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。ステップ定義に `"skipIfE2eExempt": true` を指定すると（標準の `e2e-slice` ステップで有効）、`sdd.e2eExemptSlices` に登録された UI なしスライスの E2E 実行を自動でスキップします。
+パッケージマネージャの多重ネスト（`pnpm run A && pnpm run B`）によるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。ステップ定義に `"skipIfE2eExempt": true` を指定すると（標準の `e2e-slice` ステップで有効）、`sdd.e2eExemptSlices` に登録された UI なしスライスの E2E 実行を自動でスキップします。各ステップは Node.js の `shell: true`（Windows では `cmd.exe`）経由で実行されるため、クロスプラットフォーム互換性を保つ場合は `NODE_ENV=test ...` 等の POSIX 固有構文を避け、`cross-env` や Node スクリプト・CLI フラグを使用してください。
 
 ```bash
 # 変更差分から自動判定（共有領域・認証関連パス・ロックファイル・主要ルート設定・scripts/project-checks/・verify.fullTriggerPaths〔ファイルまたはディレクトリの前方一致パス指定・glob非対応〕変更時は自動で verify:full へ昇格）
@@ -184,5 +185,6 @@ node scripts/verify-task.mjs --changed --dry-run
    ```bash
    git add -A && ALLOW_IMMUTABLE_EDIT=1 git commit -m "<commit message>"
    ```
+   （`BOOTSTRAP.md` が残るテンプレート保守モードでは全チェックをバイパスし、初期化済みアプリ運用モードでは Core Rules ロックのみ解除して未ステージ検査と `check-harness.mjs` を継続実行します）
 3. **GitHub ブランチ保護（推奨）:**
-   新規アプリリポジトリの **Settings → Rules → Rulesets** で `main` ブランチの Required status checks に `Secret Scan (Gitleaks)`・`Harness Check (Fail-Fast)`・`Full Verification (verify:full)` を登録すると、ローカルフック迂回時も確実に保護できます。さらに `.github/workflows/ci.yml` 自体の改変によるガード無効化を防ぐため、`CODEOWNERS` や Rulesets で `.github/workflows/ci.yml` を人間レビュー必須にすることを推奨します（また `.githooks/pre-commit` の `check-harness` は作業ツリーを検証するため、部分ステージ時は警告が表示されます）。
+   新規アプリリポジトリの **Settings → Rules → Rulesets** で `main` ブランチの Required status checks に `Secret Scan (Gitleaks)`・`Harness Check (Fail-Fast)`・`Full Verification (verify:full)` を登録すると、ローカルフック迂回時も確実に保護できます。さらに `.github/workflows/ci.yml` 自体の改変によるガード無効化を防ぐため、同梱の `.github/CODEOWNERS`（`@your-github-handle` を置換してコメント解除）と Rulesets の「Require review from Code Owners」を併用することを推奨します（また `.githooks/pre-commit` の `check-harness` は作業ツリーを検証するため、部分ステージ時は警告が表示されます）。

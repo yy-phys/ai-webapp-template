@@ -3,10 +3,21 @@ set -eu
 
 cd "$(git rev-parse --show-toplevel)"
 
-# 1. 人間による明示的なバイパス（テンプレート保守・意図的なCore Rules変更時のみ）
+allow_immutable=0
 if [ "${ALLOW_IMMUTABLE_EDIT:-0}" = "1" ]; then
-  echo "[pre-commit] ALLOW_IMMUTABLE_EDIT=1 detected: bypassing core lock and template checks." >&2
-  exit 0
+  allow_immutable=1
+fi
+
+# 1. テンプレート保守モード（BOOTSTRAP.md 残存時）の明示バイパス／未初期化コミット禁止
+if [ -f "BOOTSTRAP.md" ]; then
+  if [ "$allow_immutable" = "1" ]; then
+    echo "[pre-commit] ALLOW_IMMUTABLE_EDIT=1 detected (template mode): bypassing bootstrap, core lock, and harness checks." >&2
+    exit 0
+  fi
+  echo "[pre-commit] ERROR: BOOTSTRAP.md still exists." >&2
+  echo "  Complete initialization (and remove BOOTSTRAP.md) before committing." >&2
+  echo "  (For template repository maintenance, use: ALLOW_IMMUTABLE_EDIT=1 git commit ...)" >&2
+  exit 1
 fi
 
 # 2. ルール・設定・仕様・カスタムハーネスの未ステージ変更を拒否（部分ステージによる不整合防止）
@@ -17,15 +28,7 @@ if [ -n "$unstaged" ]; then
   exit 1
 fi
 
-# 3. BOOTSTRAP.md が残ったままのコミットを禁止
-if [ -f "BOOTSTRAP.md" ]; then
-  echo "[pre-commit] ERROR: BOOTSTRAP.md still exists." >&2
-  echo "  Complete initialization (and remove BOOTSTRAP.md) before committing." >&2
-  echo "  (For template repository maintenance, use: ALLOW_IMMUTABLE_EDIT=1 git commit ...)" >&2
-  exit 1
-fi
-
-# 4. Core Rules（原則不変）の変更ロック検査（HEADが存在する2回目以降のコミットで有効）
+# 3. Core Rules（原則不変）の変更ロック検査（HEADが存在する2回目以降のコミットで有効）
 if git rev-parse --verify HEAD >/dev/null 2>&1; then
   core_hits="$(
     git diff --cached --no-renames --name-only | while IFS= read -r file; do
@@ -38,15 +41,20 @@ if git rev-parse --verify HEAD >/dev/null 2>&1; then
   )"
 
   if [ -n "$core_hits" ]; then
-    echo "[pre-commit] ERROR: Direct modification of Core Rules / harness file(s) is blocked:" >&2
-    printf '%s\n' "$core_hits" | sed 's/^/  - /' >&2
-    echo "  If you (human) intentionally want to update Core Rules, run:" >&2
-    echo "  ALLOW_IMMUTABLE_EDIT=1 git commit ..." >&2
-    exit 1
+    if [ "$allow_immutable" = "1" ]; then
+      echo "[pre-commit] NOTICE: ALLOW_IMMUTABLE_EDIT=1 detected: bypassing Core Rules lock (check-harness still runs):" >&2
+      printf '%s\n' "$core_hits" | sed 's/^/  - /' >&2
+    else
+      echo "[pre-commit] ERROR: Direct modification of Core Rules / harness file(s) is blocked:" >&2
+      printf '%s\n' "$core_hits" | sed 's/^/  - /' >&2
+      echo "  If you (human) intentionally want to update Core Rules, run:" >&2
+      echo "  ALLOW_IMMUTABLE_EDIT=1 git commit ..." >&2
+      exit 1
+    fi
   fi
 fi
 
-# 5. Project Configuration・現場拡張ハーネス（合意のうえ更新可）の変更検知・可視化（ブロックはしない）
+# 4. Project Configuration・現場拡張ハーネス（合意のうえ更新可）の変更検知・可視化（ブロックはしない）
 config_hits="$(
   git diff --cached --no-renames --name-only | while IFS= read -r file; do
     case "$file" in
@@ -63,7 +71,7 @@ if [ -n "$config_hits" ]; then
   echo "  Ensure the reason, impact, and rollback plan are agreed and AGENTS.md / docs remain in sync." >&2
 fi
 
-# 6. 軽量ハーネス一括チェック（ルール同期・依存・境界・SDD・UIカタログ・E2E衛生）
+# 5. 軽量ハーネス一括チェック（ルール同期・依存・境界・SDD・UIカタログ・E2E衛生）
 other_unstaged="$(git status --porcelain | awk 'substr($0, 2, 1) != " "')"
 if [ -n "$other_unstaged" ]; then
   echo "[pre-commit] WARNING: Unstaged working-tree changes detected; check-harness validates the working tree, not only staged content." >&2

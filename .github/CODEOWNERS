@@ -1,0 +1,23 @@
+# GitHub Rulesets / Branch Protection の "Require review from Code Owners" と併用することで、
+# Core Rules や CI ワークフローの意図しない改変・ガード無効化を人間レビュー必須にできます。
+#
+# 有効化手順:
+# 1. 下の `@your-github-handle` をご自身の GitHub アカウントまたはチーム名へ置換する
+# 2. 有効化したい行の先頭の `# ` を外す（不要な場合はコメントのまま、または削除可）
+
+# Core Rules / ハーネス本体（原則不変）
+# /.ai-rules/00-core-immutable.md @your-github-handle
+# /scripts/sync-ai-rules.mjs @your-github-handle
+# /scripts/check-harness.mjs @your-github-handle
+# /scripts/check-harness.test.mjs @your-github-handle
+# /scripts/verify-task.mjs @your-github-handle
+# /scripts/verify-full.mjs @your-github-handle
+# /.githooks/pre-commit @your-github-handle
+# /docs/AI_DEV_PLAYBOOK.md @your-github-handle
+
+# CI ワークフロー・CODEOWNERS 自身・Project Configuration（改変時の人間レビュー推奨）
+# /.github/workflows/ci.yml @your-github-handle
+# /.github/CODEOWNERS @your-github-handle
+# /.ai-rules/10-project-config.md @your-github-handle
+# /harness.config.json @your-github-handle
+# /scripts/project-checks/ @your-github-handle
