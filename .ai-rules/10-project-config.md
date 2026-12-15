@@ -19,7 +19,8 @@
 ## Web標準・UIガードレール
 - **Baselineターゲット:** This project's Baseline target is {{BASELINE_TARGET}}.
 - **Web標準ガイド・監査ポリシー（推奨デフォルト: `modern-web-guidance` / `audit:modern-web`、不要時は `該当なし`）:** {{WEB_STANDARDS_TOOLING_AND_AUDIT}}
-- **UIガードレール（基礎HTML要素禁止・トークン強制）:** {{UI_GUARDRAIL_LINTER_RULES}}
+- **UIガードレール（可視コントロールの生HTML禁止・トークン強制）:** {{UI_GUARDRAIL_LINTER_RULES}}
+- **外部アセット / CDN ポリシー（例: 外部CDN禁止・ローカル同梱のみ / 許可ドメイン限定）:** {{EXTERNAL_ASSET_CDN_POLICY}}
 
 ## テスト・E2E構成
 - **テスト・E2Eツールと配置先:** {{TEST_AND_E2E_TOOLS_AND_PATHS}}

@@ -61,7 +61,7 @@
 
 ## 4. 検証ランナー（`verify:task` / `verify:full`）の仕組み
 
-パッケージマネージャの多重ネストによるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。各ステップは Node.js の `shell: true`（Windows では `cmd.exe`）経由で実行されるため、クロスプラットフォーム互換性を保つ場合は `NODE_ENV=test ...` 等の POSIX 固有構文を避けてください。
+パッケージマネージャの多重ネストによるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。序盤（〜5スライス前後）は `verify:full` 自体が高速なため全件検証中心で安全に回し、スライス数が増えてから `verify:task <slice>` / `--changed` による差分検証ループが真価を発揮します。各ステップは Node.js の `shell: true`（Windows では `cmd.exe`）経由で実行されるため、クロスプラットフォーム互換性を保つ場合は `NODE_ENV=test ...` 等の POSIX 固有構文を避けてください。
 
 ```bash
 # 変更差分から自動判定（共有領域・認証・DBスキーマ/マイグレーション・.ai-rules・主要マニフェスト/設定・verify.fullTriggerPaths 変更時は自動で verify:full へ昇格）

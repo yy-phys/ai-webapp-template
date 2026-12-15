@@ -21,7 +21,7 @@
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
   - ディレクトリ・境界・言語ネイティブ強制機構（スライス配置先、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ。境界分離や静的品質は正規表現スクリプトを増やさず**言語ネイティブ機構**を第一選択とする：例として Rust なら Cargo Workspace のクレート分離＋`clippy -D warnings`、TypeScript なら ESLint `boundaries`/`no-restricted-imports`＋`server-only`＋型チェック）
   - 認可・テナント境界ガード（単一ユーザー／認証なしアプリでは `該当なし`。RBAC・認証必須・マルチテナントの業務アプリでは「サーバー入口での認可/テナントコンテキスト強制ラッパー」と、未適用ハンドラや `tenantId` 条件漏れを機械検知する言語ネイティブ検査または `scripts/project-checks/*`〔`customChecks`〕を初期構築対象に含める）
-  - Web標準・UIガードレール（Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、Web標準ガイド／監査ツール〔推奨デフォルト: `modern-web-guidance`・`audit:modern-web`、閉域・不要時は `該当なし` / `null`〕、基礎HTML要素禁止・トークン強制 Linter または `project-checks`）
+  - Web標準・UIガードレール（Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、Web標準ガイド／監査ツール〔推奨デフォルト: `modern-web-guidance`・`audit:modern-web`、閉域・不要時は `該当なし` / `null`〕、可視コントロールの生HTML要素禁止・トークン強制 Linter または `project-checks`〔`<input type="hidden">` 等の非可視要素は除外〕、外部アセット／CDN 許可ポリシー〔本番CSP・サプライチェーン方針に合わせ「外部CDN禁止・ローカル同梱のみ」等を明記〕）
   - テスト・E2E構成（単体/実DB結合・実ブラウザE2Eツール、`sdd.unitTestRegex`〔例: TS は `\\.(test|spec)\\.(ts|tsx|js|jsx)$`、Rust は `_test\\.rs$`、Go は `_test\\.go$`〕、E2E共通監視ヘルパー、`sdd.e2eExemptSlices`、仕様⇔テストID双方向トレース `trace.enabled`〔複雑な業務ルール・中規模開発では `true` 推奨、軽量小規模では `false`〕、テスト用DB分離／並列度）
   - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む。クロスプラットフォーム互換性のため `FOO=1 cmd` 等の POSIX 固有構文は避ける〕、共有層・認証・主要マニフェスト/設定ファイル以外に追加で `verify:full` へ昇格させる `verify.fullTriggerPaths`〔ファイルまたはディレクトリの前方一致パス指定・glob非対応〕）
   - CI設定・エージェント入口（Nodeバージョン・対象言語ツールチェーン、マニフェスト、インストール・E2Eブラウザ導入・`verify:full`・失敗時アーティファクト、`AGENTS.md` を自動読み込みしないエージェント使用時の入口ファイル〔例: `CLAUDE.md`〕要否）
@@ -50,7 +50,7 @@ Project Configuration はロックされていないため、人間から「設�
 1. **アプリ初期化・境界構成・環境変数ひな形:** 選定言語のネイティブ機構（Rust なら Cargo Workspace＋Clippy、TS なら ESLint/Biome＋2口 Public API `index.ts` / `server.ts` 等）で境界と静的品質を強制できる土台を作る。環境変数を使う場合は `.env` を読まずに構成を共有できるよう `.env.example`（およびテスト用DB接続方針）を作成する。
 2. **標準スクリプトと単一ランナー登録:** `package.json`（または Makefile / タスクランナー）へ `sync:ai-rules`, `check:ai-rules`, `check:harness`, `verify:task`（`node scripts/verify-task.mjs`）, `verify:full`（`node scripts/verify-full.mjs`）, `test:e2e`, `test:e2e:smoke`（および Web 標準監査有効時は `audit:modern-web` 等）を登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる（多重ネスト回避）。
 3. **UIガードレール・現場拡張チェック・高速結合テスト基盤:**
-   - 基礎インタラクティブ要素の生HTML直書き禁止とデザイントークン強制ルールを設定する。
+   - 可視の基礎インタラクティブ要素（`<input type="hidden">` 等の非可視配線要素は除く）の生HTML直書き禁止とデザイントークン強制ルールを設定する。
    - コンパイラ／標準 Linter が見ない層（テンプレート・CSSトークン・認可ラッパー等）に `scripts/project-checks/*` を作成して `harness.config.json` の `customChecks` へ登録する場合は、**サイレントな壊れを防ぐため最小の単体テスト（1〜2件）を併設する**。
    - DB・API・認証を持つアプリでは、内部モックなしで数十秒以内に決定的実行できる実DB結合テスト共通基盤（インメモリDB／テスト用DB分離・外部API境界のみのスタブ方針）を用意する。
 4. **E2E共通基盤と初期スモークE2E:** 選定スタックに適した軽量ヘルパーと実行設定を用意し、以下4要件を満たす。

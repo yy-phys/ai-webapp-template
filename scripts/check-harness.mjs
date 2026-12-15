@@ -448,7 +448,7 @@ function checkSdd(config) {
       if (lines > maxLines) {
         violations.push({
           msg: `${relDir}/${specName} が上限 ${maxLines} 行を超えています (${lines} 行)`,
-          fix: `Living Spec を20〜30行程度の現行仕様へ簡潔に整理してください`,
+          fix: `Living Spec を20〜30行程度へ簡潔に整理するか、責務過多ならスライス分割を検討してください`,
         });
       }
     }
