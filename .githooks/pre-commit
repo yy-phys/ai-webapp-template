@@ -21,9 +21,9 @@ if [ -f "BOOTSTRAP.md" ]; then
 fi
 
 # 2. ルール・設定・仕様・カスタムハーネスの未ステージ変更を拒否（部分ステージによる不整合防止）
-unstaged="$(git status --porcelain -- .ai-rules AGENTS.md harness.config.json .github/workflows/ci.yml docs/PRODUCT_SPEC.md scripts/project-checks | awk 'substr($0, 2, 1) != " "')"
+unstaged="$(git status --porcelain -- .ai-rules AGENTS.md DESIGN.md harness.config.json .github/workflows/ci.yml docs/PRODUCT_SPEC.md scripts/project-checks | awk 'substr($0, 2, 1) != " "')"
 if [ -n "$unstaged" ]; then
-  echo "[pre-commit] ERROR: Unstaged changes in .ai-rules/, AGENTS.md, harness.config.json, .github/workflows/ci.yml, docs/PRODUCT_SPEC.md, or scripts/project-checks/:" >&2
+  echo "[pre-commit] ERROR: Unstaged changes in .ai-rules/, AGENTS.md, DESIGN.md, harness.config.json, .github/workflows/ci.yml, docs/PRODUCT_SPEC.md, or scripts/project-checks/:" >&2
   echo "$unstaged" >&2
   exit 1
 fi

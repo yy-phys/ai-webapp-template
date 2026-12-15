@@ -17,6 +17,7 @@ const ruleFiles = [
 const initCheckedFiles = [
   ".ai-rules/10-project-config.md",
   "docs/PRODUCT_SPEC.md",
+  "DESIGN.md",
   "harness.config.json",
   ".github/workflows/ci.yml",
   "README.md",

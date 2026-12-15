@@ -211,6 +211,7 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
     const base = path.posix.basename(file);
     const isSpec =
       file === productSpec ||
+      file === "DESIGN.md" ||
       file.endsWith(`/${specName}`) ||
       file === specName ||
       file.startsWith("docs/decisions/");

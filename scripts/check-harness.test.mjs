@@ -296,6 +296,7 @@ test("sync-ai-rules: detects uninitialized markers/placeholders, CRLF, and 50-li
     ".ai-rules/10-project-config.md": "<!-- INIT_REQUIRED -->\n# Config\n- {{STACK}}\n",
     ".ai-rules/20-project-mutable.md": "# Notes\n- note 1\n",
     "docs/PRODUCT_SPEC.md": "# Product\n- overview\n",
+    "DESIGN.md": "# Design\n- minimal\n",
     "harness.config.json": JSON.stringify(baseConfig()),
     ".github/workflows/ci.yml": "name: CI\n",
     "README.md": "# My App\n",
@@ -470,6 +471,7 @@ test("pre-commit: blocks Core Rules edits/renames while allowing Project Config 
     ".ai-rules/10-project-config.md": "# Config\n- stack\n",
     ".ai-rules/20-project-mutable.md": "# Mutable\n- note\n",
     "docs/PRODUCT_SPEC.md": "# Product\n- overview\n",
+    "DESIGN.md": "# Design\n- minimal\n",
     "docs/AI_DEV_PLAYBOOK.md": "# Playbook\n",
     "harness.config.json": JSON.stringify(baseConfig()),
     ".github/workflows/ci.yml": "name: CI\n",
@@ -590,6 +592,7 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
     assert.deepEqual(bootstrapList, preCommitList, "BOOTSTRAP.md Core Rules list must match .githooks/pre-commit");
 
     assert.ok(fs.existsSync(path.join(repoRoot, "LICENSE")), "LICENSE must exist in template repository");
+    assert.ok(fs.existsSync(path.join(repoRoot, "DESIGN.md")), "DESIGN.md template must exist in template repository");
     const codeownersPath = path.join(repoRoot, ".github/CODEOWNERS");
     assert.ok(fs.existsSync(codeownersPath), ".github/CODEOWNERS template must exist in template repository");
     const codeownersText = fs.readFileSync(codeownersPath, "utf8");

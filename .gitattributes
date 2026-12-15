@@ -1,5 +1,6 @@
 AGENTS.md text eol=lf
 BOOTSTRAP.md text eol=lf
+DESIGN.md text eol=lf
 README.md text eol=lf
 .editorconfig text eol=lf
 .ai-rules/*.md text eol=lf
