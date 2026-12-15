@@ -440,7 +440,7 @@ test("pre-commit: blocks Core Rules edits while allowing Project Configuration e
   try {
     fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
     fs.mkdirSync(path.join(dir, ".githooks"), { recursive: true });
-    for (const name of ["check-harness.mjs", "sync-ai-rules.mjs"]) {
+    for (const name of ["check-harness.mjs", "harness-utils.mjs", "sync-ai-rules.mjs"]) {
       fs.copyFileSync(path.join(SCRIPT_DIR, name), path.join(dir, "scripts", name));
     }
     const hookDst = path.join(dir, ".githooks/pre-commit");
@@ -921,7 +921,7 @@ test("pre-commit: blocks renaming protected Core Rules files even when diff.rena
   try {
     fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
     fs.mkdirSync(path.join(dir, ".githooks"), { recursive: true });
-    for (const name of ["check-harness.mjs", "sync-ai-rules.mjs"]) {
+    for (const name of ["check-harness.mjs", "harness-utils.mjs", "sync-ai-rules.mjs"]) {
       fs.copyFileSync(path.join(SCRIPT_DIR, name), path.join(dir, "scripts", name));
     }
     const hookDst = path.join(dir, ".githooks/pre-commit");
@@ -1220,7 +1220,7 @@ test("test-hygiene: blocks .only, unallowed .skip/.todo, and internal mock-escap
     assert.equal(failRes.status, 1);
     assert.match(failRes.stderr, /モジュールモック（vi\.mock \/ jest\.mock 等）が検出されました/);
     assert.match(failRes.stderr, /\.only\(\) が残っています/);
-    assert.match(failRes.stderr, /\.skip\(\) \/ \.fixme\(\) \/ \.todo\(\) が含まれています/);
+    assert.match(failRes.stderr, /\.skip\(\) \/ \.skipIf\(\) \/ \.fixme\(\) \/ \.todo\(\) が含まれています/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1488,5 +1488,129 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
         `.github/CODEOWNERS must include entry for /${protectedPath}`
       );
     }
+  }
+});
+
+test("config validation: rejects unknown keys and wrong types fail-closed", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify({
+      ...baseConfig({
+        boundary: {
+          serverOnlyDir: ["src/shared/db"], // typo: should be serverOnlyDirs
+        },
+      }),
+      unknownTopKey: true,
+    }),
+  });
+  try {
+    const res = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /未知のキー 'unknownTopKey'/);
+    assert.match(res.stderr, /'boundary' に未知のキー 'serverOnlyDir'/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("boundary: allows import type from server modules, blocks value import, and deduplicates harness-allow", () => {
+  const cfg = baseConfig({
+    boundary: {
+      serverOnlyDirs: ["src/shared/db"],
+      sliceDependencies: {
+        alpha: [],
+        beta: ["alpha"],
+      },
+    },
+  });
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(cfg),
+    "src/features/alpha/index.ts": "export const A = 1;\n",
+    "src/features/alpha/server.ts": "export type AlphaDto = { id: string };\nexport const runAlpha = () => 1;\n",
+    "src/features/beta/index.ts": 'import { A } from "../alpha";\nexport const B = A;\n',
+    "src/features/beta/View.client.tsx":
+      'import type { AlphaDto } from "../alpha/server";\nexport const render = (d: AlphaDto) => d.id;\n',
+  });
+  try {
+    const okRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(okRes.status, 0, okRes.stderr);
+
+    // Dual-violation edge (undeclared sliceDependencies + circular) with harness-allow must only count once
+    fs.writeFileSync(
+      path.join(dir, "src/features/alpha/index.ts"),
+      'import { B } from "../beta"; // harness-allow: 移行期間中の暫定相互参照\nexport const A = B;\n',
+      "utf8"
+    );
+    const dedupRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(dedupRes.status, 0, dedupRes.stderr);
+    assert.match(dedupRes.stdout, /\[INFO\] harness-allow 検出 \(1件\)/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("test-hygiene: detects test.skipIf()", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "src/features/pay/skipif.test.ts": 'test.skipIf(process.env.CI)("flaky", () => {});\n',
+  });
+  try {
+    const res = runNode(CHECK_HARNESS, dir, ["--only=test-hygiene"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /\.skipIf\(\)/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verify-task: preserves reverse-dep propagation across URL/glob strings and counts only code/SQL harness-allow", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "docs/NOTES.md": "# Notes\n",
+    "src/features/pay/index.ts": "export const Pay = () => 1;\n",
+    "src/features/receipt/index.ts": [
+      'const pattern = "**/api/*";',
+      'const url = "https://example.com/path";',
+      'import { Pay } from "@/features/pay";',
+      'const tail = "*/end";',
+      "export const Receipt = () => [pattern, url, tail, Pay()];",
+    ].join("\n"),
+  });
+  try {
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    assert.equal(git(["add", "-A"]).status, 0);
+    assert.equal(git(["commit", "-m", "init"]).status, 0);
+
+    // 1. Reverse-dependency propagation must work even when receipt/index.ts has glob and URL strings
+    fs.appendFileSync(path.join(dir, "src/features/pay/index.ts"), "export const Pay2 = () => 2;\n", "utf8");
+    const propRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(propRes.status, 0, propRes.stderr);
+    assert.match(propRes.stdout, /依存元波及: receipt/);
+
+    // 2. GitHub summary harness-allow count ignores Markdown docs and counts only code/SQL comment directives
+    fs.appendFileSync(path.join(dir, "docs/NOTES.md"), "- mention harness-allow: in docs\n", "utf8");
+    fs.appendFileSync(
+      path.join(dir, "src/features/pay/index.ts"),
+      "// harness-allow: 実コード側の明示例外テスト\n",
+      "utf8"
+    );
+    const summaryFile = path.join(dir, ".step-summary.md");
+    const sumRes = spawnSync(
+      process.execPath,
+      [VERIFY_TASK, `--root=${dir}`, "--review-surface", "--github-summary"],
+      {
+        encoding: "utf8",
+        env: { ...process.env, HARNESS_ROOT: dir, GITHUB_STEP_SUMMARY: summaryFile },
+      }
+    );
+    assert.equal(sumRes.status, 0, sumRes.stderr);
+    const md = fs.readFileSync(summaryFile, "utf8");
+    assert.match(md, /New `harness-allow` lines: 1\)/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

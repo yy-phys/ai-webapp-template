@@ -2,6 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  createResolver,
+  getExtRegex,
+  isConfigured,
+  normalizeRelPath,
+  stripCommentsPreserveLines,
+  toPosix,
+} from "./harness-utils.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -21,10 +29,7 @@ const ROOT = path.resolve(
 const CONFIG_PATH = path.join(ROOT, "harness.config.json");
 const PLACEHOLDER_RE = /\{\{[A-Z0-9_]+\}\}/;
 
-const toPosix = (p) => p.split(path.sep).join("/").replace(/^\.\//, "");
-const normalizeRelPath = (p) => p.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
-const isConfigured = (val) =>
-  typeof val === "string" && val.trim().length > 0 && val.trim() !== "該当なし" && !PLACEHOLDER_RE.test(val);
+const toRelPosix = (p) => toPosix(p).replace(/^\.\//, "");
 
 function fail(msg, fix) {
   console.error(`[verify:task] FAIL: ${msg}`);
@@ -51,7 +56,7 @@ function runGitLines(gitArgs) {
   }
   return res.stdout
     .split(/\r?\n/)
-    .map((line) => toPosix(line.trim()))
+    .map((line) => toRelPosix(line.trim()))
     .filter(Boolean);
 }
 
@@ -128,44 +133,9 @@ function expandDependentSlices(directSlices, config) {
     return { allSlices: directSlices, propagated: [] };
   }
 
-  const exts = config.sourceExtensions ?? [".ts", ".tsx", ".js", ".jsx"];
-  const extRe = new RegExp(`(${exts.map((e) => e.replace(".", "\\.")).join("|")})$`);
-  const stripExt = (p) => p.replace(extRe, "").replace(/\/$/, "");
-
-  /** @type {Array<[string, string]>} */
-  const aliasEntries = [];
-  if (config.aliases && typeof config.aliases === "object" && !Array.isArray(config.aliases)) {
-    for (const [prefix, targetDir] of Object.entries(config.aliases)) {
-      if (isConfigured(prefix) && isConfigured(targetDir)) {
-        aliasEntries.push([prefix, normalizeRelPath(targetDir)]);
-      }
-    }
-  }
-  if (isConfigured(config.aliasPrefix) && isConfigured(config.srcDir) && !aliasEntries.some(([p]) => p === config.aliasPrefix)) {
-    aliasEntries.push([config.aliasPrefix, normalizeRelPath(config.srcDir)]);
-  }
-  aliasEntries.sort((a, b) => b[0].length - a[0].length);
-
-  const resolveLocal = (fromAbs, specifier) => {
-    for (const [prefix, baseDir] of aliasEntries) {
-      if (prefix.endsWith("/")) {
-        if (specifier.startsWith(prefix)) {
-          const rest = specifier.slice(prefix.length).replace(/^\/+/, "");
-          return stripExt(path.posix.normalize(baseDir ? (rest ? `${baseDir}/${rest}` : baseDir) : rest));
-        }
-      } else if (specifier === prefix || specifier.startsWith(`${prefix}/`)) {
-        const rest = specifier === prefix ? "" : specifier.slice(prefix.length + 1).replace(/^\/+/, "");
-        return stripExt(path.posix.normalize(baseDir ? (rest ? `${baseDir}/${rest}` : baseDir) : rest));
-      }
-    }
-    if (specifier.startsWith(".")) {
-      return stripExt(toPosix(path.relative(ROOT, path.resolve(path.dirname(fromAbs), specifier))));
-    }
-    return null;
-  };
-
-  const importRe =
-    /\bimport\s+["']([^"']+)["']|\b(?:import|export)\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\}|[\w$]+(?:\s*,\s*(?:\*\s+as\s+[\w$]+|\{[^}]*\}))?)\s+from\s+["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g;
+  const extRe = getExtRegex(config);
+  const { resolveLocal, createImportRe } = createResolver(ROOT, config, extRe);
+  const importRe = createImportRe();
 
   /** @type {Map<string, Set<string>>} */
   const reverseDeps = new Map();
@@ -173,7 +143,7 @@ function expandDependentSlices(directSlices, config) {
     if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name.startsWith("_")) continue;
     const fromSlice = entry.name;
     for (const fileAbs of collectSourceFiles(path.join(sliceRootAbs, fromSlice), extRe)) {
-      const raw = fs.readFileSync(fileAbs, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+      const raw = stripCommentsPreserveLines(fs.readFileSync(fileAbs, "utf8"));
       importRe.lastIndex = 0;
       let m;
       while ((m = importRe.exec(raw)) !== null) {
@@ -389,15 +359,26 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
     }
     const summaryPath = process.env.GITHUB_STEP_SUMMARY;
     if (summaryPath) {
-      const diffRangeArgs = baseRef ? ["diff", "-U0", `${baseRef}...HEAD`] : ["diff", "-U0"];
-      const diffRes = spawnSync("git", ["-c", "core.quotepath=false", ...diffRangeArgs, "--", ":(exclude).github/workflows/ci.yml"], {
-        cwd: ROOT,
-        encoding: "utf8",
-      });
-      const allowAdds =
-        diffRes.status === 0
-          ? diffRes.stdout.split(/\r?\n/).filter((l) => /^\+[^+].*harness-allow:/.test(l)).length
-          : 0;
+      const codeOrSqlTargets = changedFiles.filter((f) => extRe.test(f) || /\.sql$/i.test(f));
+      const allowLineRe = /^\+(?!\+\+).*(?:\/\/|--)\s*harness-allow:/;
+      let allowAdds = 0;
+      if (codeOrSqlTargets.length > 0) {
+        const diffCmds = baseRef
+          ? [["diff", "-U0", `${baseRef}...HEAD`, "--", ...codeOrSqlTargets]]
+          : [
+              ["diff", "-U0", "--", ...codeOrSqlTargets],
+              ["diff", "--cached", "-U0", "--", ...codeOrSqlTargets],
+            ];
+        for (const diffArgs of diffCmds) {
+          const diffRes = spawnSync("git", ["-c", "core.quotepath=false", ...diffArgs], {
+            cwd: ROOT,
+            encoding: "utf8",
+          });
+          if (diffRes.status === 0) {
+            allowAdds += diffRes.stdout.split(/\r?\n/).filter((l) => allowLineRe.test(l)).length;
+          }
+        }
+      }
       const mdList = (items, emptyLabel = "_No changes_") =>
         items.length > 0 ? items.map((f) => `- \`${f}\``).join("\n") : emptyLabel;
       const md = [

@@ -34,7 +34,8 @@
 | `docs/TEMPLATE_GUIDE.md` | 本ファイル（テンプレートの思想・ハーネス限界・保守手順） | テンプレートガイド | 必要時に参照（不要ならアプリ側で削除可） |
 | `harness.config.json` | パスエイリアス・境界（サーバー分離・`sliceDependencies`）・SDD・`trace`・`testHygiene`・`migrationSafety`・`customChecks`・`verify` 定義 | **Project Config**（合意のうえ更新可） | 構成変更・段階拡張時に更新 |
 | `scripts/project-checks/*` | 現場固有の Fail-Closed 検査スクリプト（認可・テナント等、`customChecks` から実行） | **Project Config**（合意のうえ追加・更新可） | 開発の中で継続的に追加・洗練 |
-| `scripts/check-harness.mjs` | 10ステージ軽量ハーネス検証（基本8ステージ＋選択有効 `trace`＋現場拡張 `custom`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `scripts/harness-utils.mjs` | ハーネス・検証ランナー共通のコメント除去・ESM import 抽出・エイリアス解決ユーティリティ | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `scripts/check-harness.mjs` | 10ステージ軽量ハーネス検証（設定キーFail-Closed検証＋基本8ステージ＋選択有効 `trace`＋現場拡張 `custom`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/check-harness.test.mjs` | ハーネス・同期・検証ランナーのゼロ依存自己テスト（`node --test`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/sync-ai-rules.mjs` | `.ai-rules/` → `AGENTS.md` 同期＆未初期化・プレースホルダ検知 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/verify-task.mjs` | `harness.config.json` の `verify.task` を単一Nodeプロセスで直列実行（`<slice>` / `--changed` / `--review-surface` 対応） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
@@ -51,11 +52,11 @@
 ### 機械検証する項目（`scripts/check-harness.mjs`）
 1. **`rules`:** 未初期化マーカー・プレースホルダ残存、`BOOTSTRAP.md` 残存、`20-project-mutable.md` 行数上限、`AGENTS.md` 同期一致
 2. **`deps`:** JSON 依存マニフェスト（`package.json` 等）のプレリリース版混入（`deps.manifest` が `null` または非JSONマニフェスト時は標準検査をスキップし、必要時は `customChecks` で検証）
-3. **`boundary`:** 禁止領域参照、共有層→スライス/アプリ逆依存、スライス→アプリ合成層（`appDir`）逆依存、共有UI→共有ドメインおよび `boundary.sharedUiForbiddenDirs` 依存、**クライアント側（`"use client"`・`*.client.*`・クライアント公開口 `index.ts`・共有UI）からサーバー専用モジュール（`server.ts` / `*.server.*` / `boundary.serverOnlyDirs`）への参照禁止**、別スライス内部実装参照（`publicApiFiles` 配列対応）、任意設定 `boundary.sliceDependencies` によるフラットなスライス間依存ホワイトリスト、Public API 経由のスライス間循環依存
+3. **`boundary`:** 禁止領域参照、共有層→スライス/アプリ逆依存、スライス→アプリ合成層（`appDir`）逆依存、共有UI→共有ドメインおよび `boundary.sharedUiForbiddenDirs` 依存、**クライアント側（`"use client"`・`*.client.*`・クライアント公開口 `index.ts`・共有UI）からサーバー専用モジュール（`server.ts` / `*.server.*` / `boundary.serverOnlyDirs`）へのランタイム参照禁止（`import type` / `export type` のみの型参照は許可）**、別スライス内部実装参照（`publicApiFiles` 配列対応）、任意設定 `boundary.sliceDependencies` によるフラットなスライス間依存ホワイトリスト、Public API 経由のスライス間循環依存
 4. **`sdd`:** `docs/PRODUCT_SPEC.md` 存在・非空、各スライスの `SPEC.md` 存在・行数上限、単体/結合テスト存在、E2Eテスト存在（`sdd.e2eExemptSlices` でUIなしスライスのみ除外可。並列競合防止のため `PRODUCT_SPEC.md` へのスライス名列挙は要求しない）
 5. **`trace`（`trace: true` または `trace.enabled: true` 時のみ実行）:** 各スライス `SPEC.md` の受け入れ基準（`AC-01`...）とスライス内テスト（実DB結合・単体・E2E）の1対1双方向網羅、仕様に存在しない孤児ID参照の禁止、トレース対象テストでの `.skip` / `.todo` / `.fixme` 禁止
 6. **`ui-catalog`:** 共有UIディレクトリ配下の部品が共有UIカタログから再エクスポートされているか
-7. **`test-hygiene`:** 単体/結合テスト（`*.test.*` / `*.spec.*`）での `.only()` 禁止、理由なき `.skip()` / `.fixme()` / `.todo()` 禁止、および**安易なモジュールモック（`vi.mock` / `jest.mock` 等）の禁止**（外部API通信境界スタブのみ `// harness-allow: <5文字以上の理由>` で許可し一覧可視化）
+7. **`test-hygiene`:** 単体/結合テスト（`*.test.*` / `*.spec.*`）での `.only()` 禁止、理由なき `.skip()` / `.skipIf()` / `.fixme()` / `.todo()` 禁止、および**安易なモジュールモック（`vi.mock` / `jest.mock` 等）の禁止**（外部API通信境界スタブのみ `// harness-allow: <5文字以上の理由>` で許可し一覧可視化）
 8. **`e2e-hygiene`:** `.only()` 禁止、理由なき `.skip()` / `.fixme()` / 固定時間待機（`waitForTimeout` / `setTimeout` sleep）禁止、および `harness-allow` 件数・理由のサマリー出力
 9. **`migration-safety`:** マイグレーションSQL（`migrations/`・`prisma/migrations/`・`drizzle/` 等、未作成時は自動 `[SKIP]`）における破壊的DDL（`DROP TABLE`・`DROP COLUMN`・`TRUNCATE`）および後方互換性のない `ALTER TABLE ... ADD COLUMN ... NOT NULL`（`DEFAULT` 未指定）を Fail-Closed でブロック（二段階移行の最終削除フェーズ等の人間承認済み例外のみ `-- harness-allow: <5文字以上の理由>` で許可し一覧可視化）
 10. **`custom`（現場拡張 Fail-Closed スロット）:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。認可ラッパー未適用・テナントID条件漏れなどの業務固有リスクを、文章ルールを増やさず機械検証で確実にブロックできる。
@@ -233,3 +234,5 @@ node scripts/verify-task.mjs --changed --dry-run
    （`BOOTSTRAP.md` が残るテンプレート保守モードでは全チェックをバイパスし、初期化済みアプリ運用モードでは Core Rules ロックのみ解除して未ステージ検査と `check-harness.mjs` を継続実行します）
 3. **GitHub ブランチ保護（推奨）:**
    新規アプリリポジトリの **Settings → Rules → Rulesets** で `main` ブランチの Required status checks に `Secret Scan (Gitleaks)`・`Harness Check (Fail-Fast)`・`Full Verification (verify:full)` を登録すると、ローカルフック迂回時も確実に保護できます。さらに `.github/workflows/ci.yml` 自体の改変によるガード無効化を防ぐため、同梱の `.github/CODEOWNERS`（`@your-github-handle` を置換してコメント解除）と Rulesets の「Require review from Code Owners」を併用することを推奨します（また `.githooks/pre-commit` の `check-harness` は作業ツリーを検証するため、部分ステージ時は警告が表示されます）。
+4. **Gitleaks がテスト用ダミー値を誤検知した場合:**
+   テストフィクスチャのダミー鍵・ダミーJWT等が `Secret Scan (Gitleaks)` で誤検知された場合は、該当行のコメントへ `gitleaks:allow` を付与するか、ルートに `.gitleaksignore` を配置して該当フィンガープリントのみ明示除外してください（本物のシークレットには使用禁止）。

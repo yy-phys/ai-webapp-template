@@ -2,6 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  createResolver,
+  getExtRegex,
+  isConfigured,
+  normalizeRelPath,
+  stripCommentsPreserveLines,
+  toPosix,
+} from "./harness-utils.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -58,16 +66,6 @@ const IGNORED_DIRS = new Set([
   "playwright-report",
 ]);
 
-/** @param {string} p */
-const toPosix = (p) => p.split(path.sep).join("/");
-
-/** @param {string} p */
-const normalizeRelPath = (p) => p.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
-
-/** @param {string | null | undefined} rel */
-const isConfigured = (rel) =>
-  typeof rel === "string" && rel.length > 0 && rel !== "該当なし" && !/\{\{[A-Z0-9_]+\}\}/.test(rel);
-
 /** @param {string} dir @param {RegExp} fileRegex */
 function collectFiles(dir, fileRegex) {
   if (!fs.existsSync(dir)) return [];
@@ -85,271 +83,6 @@ function collectFiles(dir, fileRegex) {
     }
   }
   return out;
-}
-
-const REGEX_BEFORE_PUNCT = new Set([
-  "(",
-  "[",
-  "{",
-  ",",
-  ";",
-  ":",
-  "=",
-  "!",
-  "?",
-  "&",
-  "|",
-  "^",
-  "~",
-  "+",
-  "-",
-  "*",
-  "%",
-  "=>",
-]);
-const REGEX_BEFORE_KEYWORDS = new Set([
-  "return",
-  "case",
-  "throw",
-  "in",
-  "instanceof",
-  "of",
-  "typeof",
-  "void",
-  "delete",
-  "new",
-  "yield",
-  "await",
-  "else",
-  "do",
-]);
-
-/**
- * Strip JS/TS block and line comments while preserving line numbers and skipping
- * string literals, template literals (including `${...}`), and regex literals.
- * @param {string} source
- */
-function stripCommentsPreserveLines(source) {
-  const normalized = source.replace(/\r\n/g, "\n");
-  const len = normalized.length;
-  /** @type {string[]} */
-  const out = [];
-  /** @type {number[]} */
-  const templateBraceStack = [];
-  let inTemplateText = false;
-  /** @type {string | null} */
-  let prevToken = null;
-  let i = 0;
-
-  const canStartRegex = () =>
-    prevToken === null || REGEX_BEFORE_PUNCT.has(prevToken) || REGEX_BEFORE_KEYWORDS.has(prevToken);
-
-  while (i < len) {
-    const ch = normalized[i];
-    const next = i + 1 < len ? normalized[i + 1] : "";
-
-    if (inTemplateText) {
-      if (ch === "\\") {
-        out.push(ch);
-        if (i + 1 < len) {
-          out.push(normalized[i + 1]);
-          i += 2;
-        } else {
-          i++;
-        }
-        continue;
-      }
-      if (ch === "`") {
-        out.push(ch);
-        inTemplateText = false;
-        prevToken = "STRING";
-        i++;
-        continue;
-      }
-      if (ch === "$" && next === "{") {
-        out.push("${");
-        templateBraceStack.push(0);
-        inTemplateText = false;
-        prevToken = "{";
-        i += 2;
-        continue;
-      }
-      out.push(ch);
-      i++;
-      continue;
-    }
-
-    // Line comment
-    if (ch === "/" && next === "/") {
-      i += 2;
-      while (i < len && normalized[i] !== "\n") {
-        i++;
-      }
-      continue;
-    }
-
-    // Block comment (preserve newlines and replace other chars with spaces)
-    if (ch === "/" && next === "*") {
-      out.push("  ");
-      i += 2;
-      while (i < len) {
-        if (normalized[i] === "*" && i + 1 < len && normalized[i + 1] === "/") {
-          out.push("  ");
-          i += 2;
-          break;
-        }
-        out.push(normalized[i] === "\n" ? "\n" : " ");
-        i++;
-      }
-      continue;
-    }
-
-    // Single or double quoted string literal
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      out.push(ch);
-      i++;
-      while (i < len) {
-        const c = normalized[i];
-        if (c === "\\") {
-          out.push(c);
-          if (i + 1 < len) {
-            out.push(normalized[i + 1]);
-            i += 2;
-          } else {
-            i++;
-          }
-          continue;
-        }
-        out.push(c);
-        i++;
-        if (c === quote || c === "\n") {
-          break;
-        }
-      }
-      prevToken = "STRING";
-      continue;
-    }
-
-    // Template literal start
-    if (ch === "`") {
-      out.push(ch);
-      inTemplateText = true;
-      i++;
-      continue;
-    }
-
-    // Regex literal (single-line, skips escaped chars and [...] character classes)
-    if (ch === "/" && canStartRegex()) {
-      out.push(ch);
-      i++;
-      let inCharClass = false;
-      while (i < len) {
-        const c = normalized[i];
-        if (c === "\n") {
-          out.push(c);
-          i++;
-          break;
-        }
-        if (c === "\\") {
-          out.push(c);
-          if (i + 1 < len && normalized[i + 1] !== "\n") {
-            out.push(normalized[i + 1]);
-            i += 2;
-          } else {
-            i++;
-          }
-          continue;
-        }
-        if (c === "[") {
-          inCharClass = true;
-        } else if (c === "]") {
-          inCharClass = false;
-        } else if (c === "/" && !inCharClass) {
-          out.push(c);
-          i++;
-          break;
-        }
-        out.push(c);
-        i++;
-      }
-      prevToken = "REGEX";
-      continue;
-    }
-
-    // Track braces for template literal interpolations
-    if (ch === "{") {
-      if (templateBraceStack.length > 0) {
-        templateBraceStack[templateBraceStack.length - 1]++;
-      }
-      out.push(ch);
-      prevToken = "{";
-      i++;
-      continue;
-    }
-    if (ch === "}") {
-      out.push(ch);
-      if (templateBraceStack.length > 0) {
-        if (templateBraceStack[templateBraceStack.length - 1] === 0) {
-          templateBraceStack.pop();
-          inTemplateText = true;
-          i++;
-          continue;
-        }
-        templateBraceStack[templateBraceStack.length - 1]--;
-      }
-      prevToken = "}";
-      i++;
-      continue;
-    }
-
-    // Whitespace
-    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f" || ch === "\v") {
-      out.push(ch);
-      i++;
-      continue;
-    }
-
-    // Identifier / keyword
-    if (/[A-Za-z_$]/.test(ch)) {
-      const start = i;
-      i++;
-      while (i < len && /[A-Za-z0-9_$]/.test(normalized[i])) {
-        i++;
-      }
-      const word = normalized.slice(start, i);
-      out.push(word);
-      prevToken = word;
-      continue;
-    }
-
-    // Number literal
-    if (/[0-9]/.test(ch)) {
-      const start = i;
-      i++;
-      while (i < len && /[0-9A-Za-z._]/.test(normalized[i])) {
-        i++;
-      }
-      out.push(normalized.slice(start, i));
-      prevToken = "NUMBER";
-      continue;
-    }
-
-    // Multi-char operators relevant to regex disambiguation (=>, ++, --)
-    if ((ch === "=" && next === ">") || (ch === "+" && next === "+") || (ch === "-" && next === "-")) {
-      const op = ch + next;
-      out.push(op);
-      prevToken = op;
-      i += 2;
-      continue;
-    }
-
-    out.push(ch);
-    prevToken = ch;
-    i++;
-  }
-
-  return out.join("");
 }
 
 /**
@@ -418,11 +151,6 @@ const countLines = (raw) => {
   return content ? content.split("\n").length : 0;
 };
 
-function getExtRegex(config) {
-  const exts = config.sourceExtensions ?? [".ts", ".tsx", ".js", ".jsx"];
-  return new RegExp(`(${exts.map((e) => e.replace(".", "\\.")).join("|")})$`);
-}
-
 /**
  * Public API ファイル名の配列を拡張子なしのベース名へ正規化する（未設定時は index）。
  * @param {unknown} files @param {RegExp} extRegex
@@ -457,58 +185,163 @@ function listSlices(config) {
   return out;
 }
 
-// 軽量・ゼロ依存維持のため非バックトラック正規表現で静的import/exportを抽出する。
-// 対象構文: ESMの `import "..."`, `import/export [type] ... from "..."`, 静的文字列の `import("...")`
-// 既知の限界: CommonJS `require()`、変数/テンプレートリテラルによる動的 `import()`、
-// 文字列リテラル内部に書かれた疑似 `import ... from "..."` 記述は精密解析できない。
-const IMPORT_RE_SOURCE =
-  /\bimport\s+["']([^"']+)["']|\b(?:import|export)\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\}|[\w$]+(?:\s*,\s*(?:\*\s+as\s+[\w$]+|\{[^}]*\}))?)\s+from\s+["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g
-    .source;
+const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const isStringOrNull = (v) => v === null || typeof v === "string";
+const isStringArray = (v) => Array.isArray(v) && v.every((item) => typeof item === "string");
 
-/**
- * エイリアス・相対パスを ROOT 相対の拡張子なしパスへ解決するリゾルバを生成する。
- * @param {any} config @param {RegExp} extRegex
- */
-function createResolver(config, extRegex) {
-  /** @type {Array<[string, string]>} */
-  const aliasEntries = [];
-  if (config.aliases && typeof config.aliases === "object" && !Array.isArray(config.aliases)) {
-    for (const [prefix, targetDir] of Object.entries(config.aliases)) {
-      if (isConfigured(prefix) && isConfigured(targetDir)) {
-        aliasEntries.push([prefix, normalizeRelPath(targetDir)]);
-      }
+const CONFIG_SCHEMA = {
+  topKeys: new Set([
+    "_initRequired",
+    "srcDir",
+    "aliasPrefix",
+    "aliases",
+    "sourceExtensions",
+    "boundary",
+    "sdd",
+    "trace",
+    "uiCatalog",
+    "testHygiene",
+    "e2eHygiene",
+    "migrationSafety",
+    "deps",
+    "customChecks",
+    "verify",
+  ]),
+  sections: {
+    boundary: {
+      sliceDir: ["string|null", isStringOrNull],
+      publicApiFile: ["string|null", isStringOrNull],
+      publicApiFiles: ["string[]", isStringArray],
+      serverPublicApiFiles: ["string[]|null", (v) => v === null || isStringArray(v)],
+      clientFileRegex: ["string|null", isStringOrNull],
+      serverOnlyDirs: ["string[]", isStringArray],
+      sliceDependencies: [
+        "Record<string, string[]>",
+        (v) => isPlainObject(v) && Object.values(v).every((deps) => isStringArray(deps)),
+      ],
+      sharedDir: ["string|null", isStringOrNull],
+      sharedUiDir: ["string|null", isStringOrNull],
+      sharedDomainDir: ["string|null", isStringOrNull],
+      sharedUiForbiddenDirs: ["string[]", isStringArray],
+      appDir: ["string|null", isStringOrNull],
+      forbiddenTargets: ["string[]", isStringArray],
+    },
+    sdd: {
+      productSpecPath: ["string|null", isStringOrNull],
+      specFileName: ["string", (v) => typeof v === "string"],
+      maxSpecLines: ["number", (v) => typeof v === "number" && Number.isFinite(v) && v > 0],
+      unitTestRegex: ["string", (v) => typeof v === "string"],
+      e2eTestRegex: ["string", (v) => typeof v === "string"],
+      requireUnitTest: ["boolean", (v) => typeof v === "boolean"],
+      requireE2eTest: ["boolean", (v) => typeof v === "boolean"],
+      e2eExemptSlices: ["string[]", isStringArray],
+    },
+    trace: {
+      enabled: ["boolean", (v) => typeof v === "boolean"],
+      acPattern: ["string", (v) => typeof v === "string"],
+    },
+    uiCatalog: {
+      enabled: ["boolean", (v) => typeof v === "boolean"],
+      dir: ["string|null", isStringOrNull],
+      catalogFile: ["string|null", isStringOrNull],
+      ignoreRegex: ["string", (v) => typeof v === "string"],
+    },
+    testHygiene: {
+      enabled: ["boolean", (v) => typeof v === "boolean"],
+      dirs: ["string[]", isStringArray],
+      fileRegex: ["string", (v) => typeof v === "string"],
+      forbidMocks: ["boolean", (v) => typeof v === "boolean"],
+    },
+    e2eHygiene: {
+      dirs: ["string[]", isStringArray],
+      fileRegex: ["string", (v) => typeof v === "string"],
+    },
+    migrationSafety: {
+      enabled: ["boolean", (v) => typeof v === "boolean"],
+      dirs: ["string[]", isStringArray],
+    },
+    deps: {
+      manifest: ["string|null", isStringOrNull],
+      allowPrerelease: ["string[]", isStringArray],
+    },
+    verify: {
+      fullTriggerPaths: ["string[]", isStringArray],
+      task: ["array", (v) => Array.isArray(v)],
+      full: ["array", (v) => Array.isArray(v)],
+    },
+  },
+};
+
+/** @param {unknown} config */
+function validateConfig(config) {
+  /** @type {Array<{ msg: string, fix: string }>} */
+  const violations = [];
+  if (!isPlainObject(config)) {
+    return [
+      {
+        msg: "harness.config.json のルートは JSON オブジェクトである必要があります",
+        fix: "harness.config.json をオブジェクト形式で記述してください",
+      },
+    ];
+  }
+
+  for (const key of Object.keys(config)) {
+    if (!CONFIG_SCHEMA.topKeys.has(key)) {
+      violations.push({
+        msg: `harness.config.json に未知のキー '${key}' があります`,
+        fix: `タイポを確認し、有効なキーのみ記述してください（有効なトップレベルキー: ${[...CONFIG_SCHEMA.topKeys].join(", ")}）`,
+      });
     }
   }
-  if (isConfigured(config.aliasPrefix) && !aliasEntries.some(([p]) => p === config.aliasPrefix)) {
-    aliasEntries.push([config.aliasPrefix, normalizeRelPath(config.srcDir)]);
-  }
-  aliasEntries.sort((a, b) => b[0].length - a[0].length);
 
-  const stripExt = (p) => p.replace(extRegex, "").replace(/\/$/, "");
-
-  /** @param {string} fromAbs @param {string} specifier */
-  const resolveLocal = (fromAbs, specifier) => {
-    for (const [prefix, baseDir] of aliasEntries) {
-      if (prefix.endsWith("/")) {
-        if (specifier.startsWith(prefix)) {
-          const rest = specifier.slice(prefix.length).replace(/^\/+/, "");
-          const joined = baseDir ? (rest ? `${baseDir}/${rest}` : baseDir) : rest;
-          return stripExt(path.posix.normalize(joined));
-        }
-      } else if (specifier === prefix || specifier.startsWith(`${prefix}/`)) {
-        const rest = specifier === prefix ? "" : specifier.slice(prefix.length + 1).replace(/^\/+/, "");
-        const joined = baseDir ? (rest ? `${baseDir}/${rest}` : baseDir) : rest;
-        return stripExt(path.posix.normalize(joined));
-      }
-    }
-    if (specifier.startsWith(".")) {
-      const resolved = path.resolve(path.dirname(fromAbs), specifier);
-      return stripExt(toPosix(path.relative(ROOT, resolved)));
-    }
-    return null;
+  const topValidators = {
+    _initRequired: ["boolean", (v) => typeof v === "boolean"],
+    srcDir: ["string|null", isStringOrNull],
+    aliasPrefix: ["string|null", isStringOrNull],
+    aliases: ["Record<string, string>", (v) => isPlainObject(v) && Object.values(v).every((x) => typeof x === "string")],
+    sourceExtensions: ["string[]", isStringArray],
+    customChecks: ["array", (v) => Array.isArray(v)],
   };
+  for (const [key, [expected, check]] of Object.entries(topValidators)) {
+    if (key in config && !check(config[key])) {
+      violations.push({
+        msg: `harness.config.json の '${key}' は ${expected} である必要があります`,
+        fix: `harness.config.json の '${key}' を ${expected} 形式で設定してください`,
+      });
+    }
+  }
 
-  return { resolveLocal, createImportRe: () => new RegExp(IMPORT_RE_SOURCE, "g") };
+  for (const [section, fieldSpec] of Object.entries(CONFIG_SCHEMA.sections)) {
+    if (!(section in config) || config[section] === undefined) continue;
+    const val = config[section];
+    if (section === "trace" && typeof val === "boolean") continue;
+    if (!isPlainObject(val)) {
+      violations.push({
+        msg: `harness.config.json の '${section}' はオブジェクトである必要があります`,
+        fix: `harness.config.json の '${section}' をオブジェクト形式で記述してください`,
+      });
+      continue;
+    }
+    const allowedKeys = Object.keys(fieldSpec);
+    for (const k of Object.keys(val)) {
+      if (!(k in fieldSpec)) {
+        violations.push({
+          msg: `harness.config.json の '${section}' に未知のキー '${k}' があります`,
+          fix: `タイポを確認してください（${section} の有効キー: ${allowedKeys.join(", ")}）`,
+        });
+        continue;
+      }
+      const [expected, check] = fieldSpec[k];
+      if (!check(val[k])) {
+        violations.push({
+          msg: `harness.config.json の '${section}.${k}' は ${expected} である必要があります`,
+          fix: `harness.config.json の '${section}.${k}' を ${expected} 形式で設定してください`,
+        });
+      }
+    }
+  }
+
+  return violations;
 }
 
 function loadConfig() {
@@ -525,6 +358,10 @@ function loadConfig() {
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+    const configViolations = validateConfig(parsed);
+    if (configViolations.length > 0) {
+      return { ok: false, violations: configViolations };
+    }
     return { ok: true, config: parsed };
   } catch (err) {
     return {
@@ -670,7 +507,7 @@ function checkBoundary(config) {
       ? b.sliceDependencies
       : null;
   const forbiddenTargets = b.forbiddenTargets ?? [];
-  const { resolveLocal, createImportRe } = createResolver(config, extRegex);
+  const { resolveLocal, createImportRe } = createResolver(ROOT, config, extRegex);
 
   /** @param {string} relPath */
   const getSliceName = (relPath) => {
@@ -691,6 +528,13 @@ function checkBoundary(config) {
 
   const violations = [];
   const allows = [];
+  const seenAllowKeys = new Set();
+  const recordAllow = (file, line, reason) => {
+    const key = `${file}:${line}`;
+    if (seenAllowKeys.has(key)) return;
+    seenAllowKeys.add(key);
+    allows.push({ stage: "boundary", file, line, reason });
+  };
 
   const matchesForbiddenTarget = (target, ng) => {
     const normalizedNg = normalizeRelPath(ng);
@@ -793,10 +637,11 @@ function checkBoundary(config) {
       }
 
       const toSlice = getSliceName(target);
+      const isTypeOnlyImport = /^(?:import|export)\s+type\b/.test(m[0]);
 
-      if (!problem && clientSourceLabel && isServerOnlyTarget(target, toSlice)) {
+      if (!problem && clientSourceLabel && !isTypeOnlyImport && isServerOnlyTarget(target, toSlice)) {
         problem = `${clientSourceLabel} からサーバー専用モジュール (${specifier}) を参照できません`;
-        fix = `サーバー処理は server.ts / API / Server Action 側で実行し、クライアント公開口 (index.ts) やクライアントコードへサーバー実装を漏らさないでください`;
+        fix = `サーバー処理は server.ts / API / Server Action 側で実行し、クライアント公開口 (index.ts) やクライアントコードへサーバー実装を漏らさないでください（型のみの参照は \`import type\` を使用するか共通型を共有ドメインへ切り出してください）`;
       }
 
       if (!problem && toSlice && fromSlice !== toSlice) {
@@ -839,7 +684,7 @@ function checkBoundary(config) {
             fix: `\`// harness-allow: <5文字以上の具体的な理由>\` を明記してください`,
           });
         } else if (directive.allowed) {
-          allows.push({ stage: "boundary", file: relFile, line: startLine + 1, reason: directive.reason });
+          recordAllow(relFile, startLine + 1, directive.reason);
         } else {
           violations.push({ msg: `${relFile}:${startLine + 1}: ${problem}`, fix });
         }
@@ -891,7 +736,7 @@ function checkBoundary(config) {
               fix: `\`// harness-allow: <5文字以上の具体的な理由>\` を明記してください`,
             });
           } else if (ref.directive.allowed) {
-            allows.push({ stage: "boundary", file: ref.file, line: ref.line, reason: ref.directive.reason });
+            recordAllow(ref.file, ref.line, ref.directive.reason);
           }
         }
       }
@@ -1063,7 +908,7 @@ function checkTrace(config) {
   const e2eRe = new RegExp(sdd.e2eTestRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
   const isTestFileName = (name) => unitRe.test(name) || e2eRe.test(name);
   const activeTestCallRe = /\b(?:test|it)(?:\.(?:concurrent|sequential|each|for))?\s*\(/;
-  const skippedCallRe = /\b(?:test|it|describe)\.(?:skip|todo|fixme)\s*\(/;
+  const skippedCallRe = /\b(?:test|it|describe)\.(?:skip|skipIf|todo|fixme)\s*\(/;
 
   const violations = [];
 
@@ -1229,6 +1074,13 @@ function checkUiCatalog(config) {
 function scanFilesWithLineRules(stage, files, patterns) {
   const violations = [];
   const allows = [];
+  const seenAllowKeys = new Set();
+  const recordAllow = (file, line, reason) => {
+    const key = `${file}:${line}`;
+    if (seenAllowKeys.has(key)) return;
+    seenAllowKeys.add(key);
+    allows.push({ stage: "boundary", file, line, reason });
+  };
   for (const fileAbs of files) {
     const relFile = toPosix(path.relative(ROOT, fileAbs));
     const raw = fs.readFileSync(fileAbs, "utf8").replace(/\r\n/g, "\n");
@@ -1300,9 +1152,9 @@ function checkTestHygiene(config) {
       fix: ".only() を削除し、全テストが実行される状態に戻してください",
     },
     {
-      re: /\b(?:test|describe|it)\.(?:skip|fixme|todo)\s*\(/,
+      re: /\b(?:test|describe|it)\.(?:skip|skipIf|fixme|todo)\s*\(/,
       allowable: true,
-      msg: ".skip() / .fixme() / .todo() が含まれています",
+      msg: ".skip() / .skipIf() / .fixme() / .todo() が含まれています",
       fix: "テストを実装・有効化してください（一時的な環境制約のみ `// harness-allow: <5文字以上の具体的な理由>` を明記）",
     },
   ];
@@ -1435,6 +1287,13 @@ function checkMigrationSafety(config) {
 
   const violations = [];
   const allows = [];
+  const seenAllowKeys = new Set();
+  const recordAllow = (file, line, reason) => {
+    const key = `${file}:${line}`;
+    if (seenAllowKeys.has(key)) return;
+    seenAllowKeys.add(key);
+    allows.push({ stage: "boundary", file, line, reason });
+  };
 
   for (const fileAbs of sqlFiles) {
     const relFile = toPosix(path.relative(ROOT, fileAbs));

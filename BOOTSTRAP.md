@@ -5,7 +5,7 @@
 
 > **このフェーズでの編集権限と冪等性原則**
 > - **編集許可:** Project Configuration（`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml`・`scripts/project-checks/*`）、`docs/PRODUCT_SPEC.md`、`README.md`、`.mwgrc`、必要時のAIエージェント別入口ファイル（例: `CLAUDE.md`）、スキャフォールディング成果物、および削除対象の `BOOTSTRAP.md`（`AGENTS.md` はスクリプト経由で生成）
-> - **編集禁止（Core Rules）:** `.ai-rules/00-core-immutable.md`、`scripts/sync-ai-rules.mjs`、`scripts/check-harness.mjs`、`scripts/check-harness.test.mjs`、`scripts/verify-task.mjs`、`scripts/verify-full.mjs`、`.githooks/pre-commit`、`docs/AI_DEV_PLAYBOOK.md`
+> - **編集禁止（Core Rules）:** `.ai-rules/00-core-immutable.md`、`scripts/sync-ai-rules.mjs`、`scripts/harness-utils.mjs`、`scripts/check-harness.mjs`、`scripts/check-harness.test.mjs`、`scripts/verify-task.mjs`、`scripts/verify-full.mjs`、`.githooks/pre-commit`、`docs/AI_DEV_PLAYBOOK.md`
 > - **冪等性:** 途中中断からの再実行や部分適用に備え、**既に確定済みの設定・既存のユーザー実装（`src/`・`package.json`・アプリ固有の `README.md` や `docs/PRODUCT_SPEC.md` 等）は上書き破壊しないこと**。未初期化マーカー（`INIT_REQUIRED` / `_initRequired`）や未置換プレースホルダ（`{{...}}`）が残る箇所のみ補完・更新する。
 
 ---
@@ -46,8 +46,8 @@
 ---
 
 ## ステップ3: アプリ土台スキャフォールディング（連続実行）
-Project Configuration はロックされていないため、人間から「設定確定だけで一度停止してほしい」と指示がない限り、**そのまま連続して以下の初回スキャフォールディング標準要件を実施**し、機能実装前に CI（`harness` → `verify-full`）相当の疎通を確認する（ステップ2の3 `BOOTSTRAP.md` 削除は本ステップ完了直前に行ってもよい）。
-1. **アプリ初期化と2口 Public API 構成:** フルスタック構成ではクライアント入口・サーバー入口（例: `index.ts` / `server.ts`）を分離し、`harness.config.json` の `boundary.publicApiFiles`（および非RSC構成時は `boundary.clientFileRegex`）と一致させる。
+Project Configuration はロックされていないため、人間から「設定確定だけで一度停止してほしい」と指示がない限り、**そのまま連続して以下の初回スキャフォールディング標準要件を実施**し、機能実装前に CI（`harness` → `verify-full`）相当の疎通を確認する（ステップ2の3 `BOOTSTRAP.md` 削除は本ステップ完了直前に行ってもよい。なお認証・DB・RBAC を含む中規模構成で作業量が多い場合は、ステップ2完了時点で一度区切ってコミットしてから本ステップへ進んでもよい）。
+1. **アプリ初期化・2口 Public API・環境変数ひな形:** フルスタック構成ではクライアント入口・サーバー入口（例: `index.ts` / `server.ts`）を分離し、`harness.config.json` の `boundary.publicApiFiles`（および非RSC構成時は `boundary.clientFileRegex`）と一致させる。環境変数を使う場合は `.env` を読まずに構成を共有できるよう `.env.example`（およびテスト用DB接続方針）を作成する。
 2. **標準スクリプトと単一ランナー登録:** `package.json`（またはタスクランナー）へ `prepare`, `sync:ai-rules`, `check:ai-rules`, `check:harness`, `verify:task`（`node scripts/verify-task.mjs`）, `verify:full`（`node scripts/verify-full.mjs`）, `test:e2e`, `test:e2e:smoke`（および Web 標準監査有効時は `audit:modern-web` 等）を登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる（多重ネスト回避）。
 3. **UIガードレール・認可境界ガード・高速結合テスト基盤:**
    - 基礎インタラクティブ要素の生HTML直書き禁止とデザイントークン強制 Linter ルールを設定する。
@@ -64,5 +64,5 @@ Project Configuration はロックされていないため、人間から「設�
 
 ## ステップ4: 完了報告と初回コミット案内
 - 確定した設計概要、更新・生成・削除したファイル一覧、起動方法、および全検証コマンド（`check:harness`・自己テスト・`verify:full`）の結果を報告する。
-- 人間へ差分確認と初回コミット（`git add -A && git commit -m "chore: bootstrap and scaffold web app"`）を促して停止する（初回コミットを済ませることで、以降の機能開発で `verify:task --changed` による変更スライス単位の高速検証が機能する）。
+- 人間へ差分確認と初回コミット（`git add -A && git commit -m "chore: bootstrap and scaffold web app"`）を促して停止する（初回コミットを済ませることで、以降の機能開発で `verify:task --changed` による変更スライス単位の高速検証が機能する）。あわせて GitHub リポジトリ設定での Rulesets（ブランチ保護）および `.github/CODEOWNERS` 有効化（詳細は `docs/TEMPLATE_GUIDE.md` 第6章）を案内する。
 - 以降は生成された `AGENTS.md` および `docs/AI_DEV_PLAYBOOK.md` に従って機能開発を進める。
