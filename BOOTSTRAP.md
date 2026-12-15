@@ -1,64 +1,64 @@
 # プロジェクト初回ブートストラップ手順（完了時に本ファイルを削除）
 
-このリポジトリはフレームワーク非依存（JS/TS標準対応）の Web アプリ開発テンプレートから作成されました（補助スクリプト用に Node.js 20+ および POSIX シェル環境〔macOS / Linux / WSL / Git Bash〕を利用）。
-以下の手順で **初期設定 → 基盤初期化 → アプリ土台スキャフォールディング** までを一貫して進め、完了時に本ファイル（`BOOTSTRAP.md`）を削除してください。
+このリポジトリは**言語・フレームワーク非依存（薄い汎用コア＋スタックネイティブ拡張）**の Web アプリ開発テンプレートから作成されました（補助スクリプト用に Node.js 20+ および POSIX シェル環境〔macOS / Linux / WSL / Git Bash〕を利用）。
+以下の手順で **初期設定 → 基盤初期化 → アプリ土台スキャフォールディング** までを一貫して進め、ステップ2の完了時点で本ファイル（`BOOTSTRAP.md`）を削除してください。
 
 > **このフェーズでの編集権限と冪等性原則**
 > - **編集許可:** Project Configuration（`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml`・`scripts/project-checks/*`）、`docs/PRODUCT_SPEC.md`、`README.md`、`.mwgrc`、必要時のAIエージェント別入口ファイル（例: `CLAUDE.md`）、スキャフォールディング成果物、および削除対象の `BOOTSTRAP.md`（`AGENTS.md` はスクリプト経由で生成）
-> - **編集禁止（Core Rules）:** `.ai-rules/00-core-immutable.md`、`scripts/sync-ai-rules.mjs`、`scripts/harness-utils.mjs`、`scripts/check-harness.mjs`、`scripts/check-harness.test.mjs`、`scripts/verify-task.mjs`、`scripts/verify-full.mjs`、`.githooks/pre-commit`、`docs/AI_DEV_PLAYBOOK.md`
-> - **冪等性:** 途中中断からの再実行や部分適用に備え、**既に確定済みの設定・既存のユーザー実装（`src/`・`package.json`・アプリ固有の `README.md` や `docs/PRODUCT_SPEC.md` 等）は上書き破壊しないこと**。未初期化マーカー（`INIT_REQUIRED` / `_initRequired`）や未置換プレースホルダ（`{{...}}`）が残る箇所のみ補完・更新する。
+> - **編集禁止（Core Rules）:** `.ai-rules/00-core-immutable.md`、`scripts/sync-ai-rules.mjs`、`scripts/check-harness.mjs`、`scripts/check-harness.test.mjs`、`scripts/verify-task.mjs`、`scripts/verify-full.mjs`、`.githooks/pre-commit`、`docs/AI_DEV_PLAYBOOK.md`
+> - **冪等性:** 途中中断からの再実行や部分適用に備え、**既に確定済みの設定・既存のユーザー実装（`src/`・マニフェスト・アプリ固有の `README.md` や `docs/PRODUCT_SPEC.md` 等）は上書き破壊しないこと**。未初期化マーカー（`INIT_REQUIRED` / `_initRequired`）や未置換プレースホルダ（`{{...}}`）が残る箇所のみ補完・更新する。
 
 ---
 
 ## ステップ1: 最小ヒアリングと構成合意（原則1往復で確定）
 ファイル編集の前に、以下を確認する（ユーザーが初期プロンプトで既に回答済みなら再質問しない）。
 1. **作りたいWebアプリの概要**（何を実現するか・主な利用シーン）
-2. **制約や希望**（対応端末・希望/避けたい技術・ホスティング・使用AIエージェント名。特になければ「お任せ」）
+2. **制約や希望**（対応端末・希望/避けたい言語や技術・ホスティング・使用AIエージェント名。特になければ「お任せ」）
 
 確定内容に基づき、以下を簡潔に提示して合意を得る：
 - **技術スタックとディレクトリ構成:**
-  - 要件起点で最適な構成（必要時のみ代替1案）を簡潔に提示して合意を得る。特別な指定がない一般的な個人開発・デモ Web アプリでは、実績ある軽量スタック（例：TypeScript ベースのフロント＋必要に応じて軽量 API / 組み込み DB＋実ブラウザ E2E、フルスタック時は2口 Public API `["index.ts", "server.ts"]`）を推奨案として1案提示し、選定の手間を省く。
+  - 要件起点で最適な構成（必要時のみ代替1案）を簡潔に提示して合意を得る。特別な指定がない一般的な個人開発・デモ Web アプリでは、実績ある軽量スタックを推奨案として1案提示し、選定の手間を省く。
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
-  - ディレクトリ・境界（スライス配置先、`boundary.publicApiFiles`〔フルスタック時は `["index.ts", "server.ts"]` の2口分離〕、クライアント判定 `boundary.clientFileRegex`〔Next.js RSC 等は既定の `"use client"`＋`*.client.*`、`"use client"` を使わない SPA＋API 構成は `"\\.(?:tsx|jsx|client\\.(?:ts|js))$"` を設定〕、共有ドメイン・共有UI・UIカタログ、`boundary.sharedUiForbiddenDirs`、`boundary.serverOnlyDirs`。アプリコードは `src/` 配下への集約を標準推奨）
-  - 認可・テナント境界ガード（単一ユーザー／認証なしアプリでは `該当なし`。RBAC・認証必須・マルチテナントの業務アプリでは「サーバー入口での認可/テナントコンテキスト強制ラッパー」と、未適用ハンドラや `tenantId` 条件漏れを機械検知する `scripts/project-checks/*`〔`customChecks`〕を初期構築対象に含める）
-  - Web標準・UIガードレール（Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、Web標準ガイド／監査ツール〔推奨デフォルト: `modern-web-guidance`・`audit:modern-web`、閉域・不要時は `該当なし` / `null`〕、基礎HTML要素禁止・トークン強制Linter）
-  - テスト・E2E構成（単体/実DB結合・実ブラウザE2Eツール、内部モック逃避を防ぐ `testHygiene`、E2E共通監視ヘルパー、`sdd.e2eExemptSlices`、仕様⇔テストID双方向トレース `trace.enabled`〔複雑な業務ルール・中規模開発では `true` 推奨、軽量小規模では `false`〕、テスト用DB分離）
-  - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む。クロスプラットフォーム互換性のため `FOO=1 cmd` 等の POSIX 固有構文は避ける〕、共有層・認証・主要設定ファイル以外に追加で `verify:full` へ昇格させる `verify.fullTriggerPaths`〔ファイルまたはディレクトリの前方一致パス指定・glob非対応〕）
-  - CI設定・エージェント入口（Nodeバージョン、マニフェスト、インストール・E2Eブラウザ導入・`verify:full`・失敗時アーティファクト、`AGENTS.md` を自動読み込みしないエージェント使用時の入口ファイル〔例: `CLAUDE.md`〕要否）
+  - ディレクトリ・境界・言語ネイティブ強制機構（スライス配置先、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ。境界分離や静的品質は正規表現スクリプトを増やさず**言語ネイティブ機構**を第一選択とする：例として Rust なら Cargo Workspace のクレート分離＋`clippy -D warnings`、TypeScript なら ESLint `boundaries`/`no-restricted-imports`＋`server-only`＋型チェック）
+  - 認可・テナント境界ガード（単一ユーザー／認証なしアプリでは `該当なし`。RBAC・認証必須・マルチテナントの業務アプリでは「サーバー入口での認可/テナントコンテキスト強制ラッパー」と、未適用ハンドラや `tenantId` 条件漏れを機械検知する言語ネイティブ検査または `scripts/project-checks/*`〔`customChecks`〕を初期構築対象に含める）
+  - Web標準・UIガードレール（Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、Web標準ガイド／監査ツール〔推奨デフォルト: `modern-web-guidance`・`audit:modern-web`、閉域・不要時は `該当なし` / `null`〕、基礎HTML要素禁止・トークン強制 Linter または `project-checks`）
+  - テスト・E2E構成（単体/実DB結合・実ブラウザE2Eツール、`sdd.unitTestRegex`〔例: TS は `\\.(test|spec)\\.(ts|tsx|js|jsx)$`、Rust は `_test\\.rs$`、Go は `_test\\.go$`〕、E2E共通監視ヘルパー、`sdd.e2eExemptSlices`、仕様⇔テストID双方向トレース `trace.enabled`〔複雑な業務ルール・中規模開発では `true` 推奨、軽量小規模では `false`〕、テスト用DB分離／並列度）
+  - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む。クロスプラットフォーム互換性のため `FOO=1 cmd` 等の POSIX 固有構文は避ける〕、共有層・認証・主要マニフェスト/設定ファイル以外に追加で `verify:full` へ昇格させる `verify.fullTriggerPaths`〔ファイルまたはディレクトリの前方一致パス指定・glob非対応〕）
+  - CI設定・エージェント入口（Nodeバージョン・対象言語ツールチェーン、マニフェスト、インストール・E2Eブラウザ導入・`verify:full`・失敗時アーティファクト、`AGENTS.md` を自動読み込みしないエージェント使用時の入口ファイル〔例: `CLAUDE.md`〕要否）
 
 ---
 
 ## ステップ2: 設定確定・基盤初期化（冪等）
 合意内容を以下5ファイルへ反映する（既に初期化済み・ユーザー編集済みの箇所は保持する）。
-1. **`.ai-rules/10-project-config.md`:** `<!-- INIT_REQUIRED -->` と全 `{{...}}` を実パス・実CLIコマンド・具体Linterルールへ置換する。
-2. **`harness.config.json`:** `"_initRequired": true` を削除し、全 `{{...}}` を確定値へ置換する（`boundary.publicApiFiles`・`boundary.sharedUiForbiddenDirs`・`sdd.e2eExemptSlices`・`verify.fullTriggerPaths`・`verify.task`・`verify.full` を含む。不要ステップや非JSONマニフェスト不使用時は `null`）。
+1. **`.ai-rules/10-project-config.md`:** `<!-- INIT_REQUIRED -->` と全 `{{...}}` を実パス・実CLIコマンド・具体ガードレールへ置換する。
+2. **`harness.config.json`:** `"_initRequired": true` を削除し、全 `{{...}}` を確定値へ置換する（`boundary`・`sdd.unitTestRegex`・`sdd.e2eExemptSlices`・`verify.fullTriggerPaths`・`verify.task`・`verify.full` を含む。不要ステップは `null`）。
 3. **`.github/workflows/ci.yml`:** `# INIT_REQUIRED` を削除し、全 `{{...}}` を確定値へ置換する。
 4. **`docs/PRODUCT_SPEC.md`:** `<!-- INIT_REQUIRED -->` と全 `{{...}}` をアプリ概要で埋める（技術規約は書かない）。
-5. **`README.md`:** まだ `<!-- INIT_REQUIRED -->` が残っている場合のみ、テンプレート案内を削除して開発対象アプリ向けの説明書初版（アプリ概要・技術スタック・起動/検証コマンド）へ書き換える。
+5. **`README.md`:** まだ `<!-- INIT_REQUIRED -->` が残っている場合のみ、テンプレート案内を削除して開発対象アプリ向けの説明書初版（アプリ概要・技術スタック・起動/検証コマンド）へ書き換える（ローカル絶対パス `file://` 等は書かない）。
 
 続けて基盤初期化を順に実行する：
 1. `chmod +x .githooks/pre-commit && git config core.hooksPath .githooks`
 2. **Web標準ガイド／監査ツールのセットアップ（有効時のみ）:** `modern-web-guidance` を採用する場合は `npx modern-web-guidance@latest set-baseline <確定値>`（許容値: `widely` / `newly` / `limited` / `YYYY`）を実行し `.mwgrc` を確認する（エージェントへのスキル導入等で対話が必要な場合は中断せず、人間が実行すべきコマンドを完了報告へ明記する。オプトアウト時はスキップし `harness.config.json` の `verify.full` 該当ステップを `null` にする）。
-3. `BOOTSTRAP.md`（本ファイル）を削除する。
+3. `BOOTSTRAP.md`（本ファイル）を削除する（`check-harness.test.mjs` は `_initRequired` 削除と `BOOTSTRAP.md` 削除の一致を検証するため、必ずこのタイミングで削除する）。
 4. `node scripts/sync-ai-rules.mjs` を実行して `AGENTS.md` を生成する。`AGENTS.md` を自動読み込みしない AI エージェント（例: Claude Code における `CLAUDE.md`）を利用する場合は、未作成のときに限り `@AGENTS.md` を参照する1行の入口ファイルを作成する。
 5. `node scripts/check-harness.mjs` と `node --test scripts/check-harness.test.mjs` を実行し、終了コード `0` を確認する。
 
 ---
 
 ## ステップ3: アプリ土台スキャフォールディング（連続実行）
-Project Configuration はロックされていないため、人間から「設定確定だけで一度停止してほしい」と指示がない限り、**そのまま連続して以下の初回スキャフォールディング標準要件を実施**し、機能実装前に CI（`harness` → `verify-full`）相当の疎通を確認する（ステップ2の3 `BOOTSTRAP.md` 削除は本ステップ完了直前に行ってもよい。なお認証・DB・RBAC を含む中規模構成で作業量が多い場合は、ステップ2完了時点で一度区切ってコミットしてから本ステップへ進んでもよい）。
-1. **アプリ初期化・2口 Public API・環境変数ひな形:** フルスタック構成ではクライアント入口・サーバー入口（例: `index.ts` / `server.ts`）を分離し、`harness.config.json` の `boundary.publicApiFiles`（および非RSC構成時は `boundary.clientFileRegex`）と一致させる。環境変数を使う場合は `.env` を読まずに構成を共有できるよう `.env.example`（およびテスト用DB接続方針）を作成する。
-2. **標準スクリプトと単一ランナー登録:** `package.json`（またはタスクランナー）へ `prepare`, `sync:ai-rules`, `check:ai-rules`, `check:harness`, `verify:task`（`node scripts/verify-task.mjs`）, `verify:full`（`node scripts/verify-full.mjs`）, `test:e2e`, `test:e2e:smoke`（および Web 標準監査有効時は `audit:modern-web` 等）を登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる（多重ネスト回避）。
-3. **UIガードレール・認可境界ガード・高速結合テスト基盤:**
-   - 基礎インタラクティブ要素の生HTML直書き禁止とデザイントークン強制 Linter ルールを設定する。
-   - 認証・RBAC・マルチテナント要件がある場合は、サーバー公開口／API共通の認可・テナントラッパーと、ラッパー未適用を Fail-Closed で落とす `scripts/project-checks/*` を作成して `harness.config.json` の `customChecks` へ登録する（単一ユーザー時は不要）。
-   - DB・API・認証を持つアプリでは、内部モック（`vi.mock` 等）なしで数十秒以内に決定的実行できる結合テスト共通基盤（テスト用DB分離／リセット・外部API境界のみのスタブ方針）を用意する。
+Project Configuration はロックされていないため、人間から「設定確定だけで一度停止してほしい」と指示がない限り、**そのまま連続して以下の初回スキャフォールディング標準要件を実施**し、機能実装前に CI（`harness` → `verify-full`）相当の疎通を確認する（認証・DB・RBAC を含む中規模構成で作業量が多い場合は、ステップ2完了時点で一度区切ってコミットしてから本ステップへ進んでもよい）。
+1. **アプリ初期化・境界構成・環境変数ひな形:** 選定言語のネイティブ機構（Rust なら Cargo Workspace＋Clippy、TS なら ESLint/Biome＋2口 Public API `index.ts` / `server.ts` 等）で境界と静的品質を強制できる土台を作る。環境変数を使う場合は `.env` を読まずに構成を共有できるよう `.env.example`（およびテスト用DB接続方針）を作成する。
+2. **標準スクリプトと単一ランナー登録:** `package.json`（または Makefile / タスクランナー）へ `sync:ai-rules`, `check:ai-rules`, `check:harness`, `verify:task`（`node scripts/verify-task.mjs`）, `verify:full`（`node scripts/verify-full.mjs`）, `test:e2e`, `test:e2e:smoke`（および Web 標準監査有効時は `audit:modern-web` 等）を登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる（多重ネスト回避）。
+3. **UIガードレール・現場拡張チェック・高速結合テスト基盤:**
+   - 基礎インタラクティブ要素の生HTML直書き禁止とデザイントークン強制ルールを設定する。
+   - コンパイラ／標準 Linter が見ない層（テンプレート・CSSトークン・認可ラッパー等）に `scripts/project-checks/*` を作成して `harness.config.json` の `customChecks` へ登録する場合は、**サイレントな壊れを防ぐため最小の単体テスト（1〜2件）を併設する**。
+   - DB・API・認証を持つアプリでは、内部モックなしで数十秒以内に決定的実行できる実DB結合テスト共通基盤（インメモリDB／テスト用DB分離・外部API境界のみのスタブ方針）を用意する。
 4. **E2E共通基盤と初期スモークE2E:** 選定スタックに適した軽量ヘルパーと実行設定を用意し、以下4要件を満たす。
    - **エラー監視:** 未処理例外・意図しないコンソールエラー・5xx 応答を失敗検知しつつ、異常系検証で意図的に発生させる 4xx ログのみ明示除外可能にする。
-   - **状態独立と再現性:** テスト間で状態（DB・クライアントストレージ等）を独立させ、リロード永続化検証や並列競合を起こさない構成にする。
-   - **開発環境との非干渉:** 開発サーバと衝突せず再現性高く配信できる実行環境（ビルド済み配信や別ポート等）と適正並列度を設定する。
+   - **状態独立と並列耐性:** テスト間で状態（DB・クライアントストレージ等）を独立させる。SQLite 等の単一ファイル DB を共有する構成では、件数アサーション等の並列競合を防ぐため **初期設定を `workers: 1` とするかテストごとの DB 分離**を徹底する。
+   - **開発環境との非干渉:** 開発サーバと衝突せず再現性高く配信できる実行環境（ビルド済み配信や別ポート等）を設定する。
    - **初期スモークE2E:** アプリシェル（主要ランドマーク・可視コントロール操作・Desktop/Mobile 横はみ出し）を検証する。
-5. **最終同期と初回検証:** `BOOTSTRAP.md` 削除済みを確認し、`README.md` の起動・検証コマンドを実コマンドへ同期する。立ち上げ中に踏んだ再現性ある罠があれば `.ai-rules/20-project-mutable.md` へ記録して `node scripts/sync-ai-rules.mjs` を実行し、`node scripts/verify-full.mjs` の通過を確認する。
+5. **最終同期と初回検証:** `README.md` の起動・検証コマンドを実コマンドへ同期する。立ち上げ中に踏んだ再現性ある罠があれば `.ai-rules/20-project-mutable.md` へ記録して `node scripts/sync-ai-rules.mjs` を実行し、`node scripts/verify-full.mjs` の通過を確認する。
 
 ---
 

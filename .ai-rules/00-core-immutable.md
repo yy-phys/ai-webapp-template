@@ -3,7 +3,7 @@
 ## 1. 優先順位・保護区分・実行手順
 - 優先順位は **`00` ＞ `10` ＞ `20`**。矛盾時は上位を優先する。
 - **Core Rules（原則不変・編集禁止）:**
-  - 対象: `.ai-rules/00-core-immutable.md`・`scripts/sync-ai-rules.mjs`・`scripts/harness-utils.mjs`・`scripts/check-harness.mjs`・`scripts/check-harness.test.mjs`・`scripts/verify-task.mjs`・`scripts/verify-full.mjs`・`.githooks/pre-commit`・`docs/AI_DEV_PLAYBOOK.md`・`AGENTS.md`（自動生成物）。
+  - 対象: `.ai-rules/00-core-immutable.md`・`scripts/sync-ai-rules.mjs`・`scripts/check-harness.mjs`・`scripts/check-harness.test.mjs`・`scripts/verify-task.mjs`・`scripts/verify-full.mjs`・`.githooks/pre-commit`・`docs/AI_DEV_PLAYBOOK.md`・`AGENTS.md`（自動生成物）。
   - これらの直接編集、および `ALLOW_IMMUTABLE_EDIT=1` / `--no-verify` 等の保護迂回を禁止する。
 - **Project Configuration（合意のうえ更新可）:**
   - 対象: `.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml`・現場拡張ハーネス（`scripts/project-checks/*`）。
@@ -39,7 +39,7 @@
   - 主要ユーザーフロー・データ永続化・ネイティブ HTML/CSS UI（`<dialog>`・Popover・フォーム等）は **Desktop/Mobile 2ビューポートでの実ブラウザE2E** を必須維持する。
   - 可視の主要コントロールを安易な先頭要素選択等の曖昧回避なしにアクセシビリティ基準ロケータで操作して重複要素を検知し、固定時間待機（sleep 等）を禁止する。
   - コンソールエラー（明示許容した4xx異常系ログ除く）・未処理例外・意図しない5xx応答を失敗として検知する。
-- **ハーネスとテスト/レビューの責務境界:** ハーネス（`scripts/check-harness.mjs` の構造検証ステージ群＋現場拡張 `custom`）は機械検証可能な構造・トレース規約に限定する。仕様の正しさ・テストの意味・UIの使いやすさ・設計の妥当性はテスト実行・AIレビュー・人間の判断で担保する。
+- **ハーネス・言語ネイティブ機構・レビューの責務境界:** 汎用ハーネス（`scripts/check-harness.mjs`）は言語非依存の薄い構造検証（ルール同期・SDD・トレース・E2E衛生・SQL安全性・`custom`）に限定する。境界分離・モック禁止・静的品質は**言語ネイティブ機構**（Rust なら Cargo Workspace＋Clippy、TS なら ESLint/Biome＋型検査等）を第一選択とし、コンパイラが見ない層のみ `scripts/project-checks/*`（最小の単体テスト併設）で補う。仕様の正しさ・テストの意味・UIの使いやすさはテスト実行・AIレビュー・人間の判断で担保する。
 - **エラー・依存管理:** 例外は握りつぶさず PII を除外してログ記録のうえ `10` 指定のエラー形式へ変換する。パッケージは安定版（プレリリース禁止）を `10` 指定の依存管理CLIで導入する。
 
 ## 4. 停止条件と安全境界

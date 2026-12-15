@@ -10,7 +10,7 @@
 
 ## ディレクトリ・境界・仕様
 - **スライス配置先:** {{SLICE_DIR}}
-- **Public API（`harness.config.json` の `boundary.publicApiFiles` と一致）:** {{PUBLIC_API_RULE}}
+- **Public API・境界強制方針（言語ネイティブ機構＋`boundary.publicApiFiles`）:** {{PUBLIC_API_AND_BOUNDARY_GUARD}}
 - **共有ドメイン領域:** {{SHARED_DOMAIN_DIR}}
 - **共有UI・デザイントークン領域:** {{SHARED_UI_AND_THEME_DIR}}
 - **共有UIカタログ:** {{SHARED_UI_CATALOG_PATH}}

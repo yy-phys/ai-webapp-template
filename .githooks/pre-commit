@@ -33,7 +33,7 @@ if git rev-parse --verify HEAD >/dev/null 2>&1; then
   core_hits="$(
     git diff --cached --no-renames --name-only | while IFS= read -r file; do
       case "$file" in
-        .ai-rules/00-core-immutable.md|scripts/sync-ai-rules.mjs|scripts/harness-utils.mjs|scripts/check-harness.mjs|scripts/check-harness.test.mjs|scripts/verify-task.mjs|scripts/verify-full.mjs|.githooks/pre-commit|docs/AI_DEV_PLAYBOOK.md)
+        .ai-rules/00-core-immutable.md|scripts/sync-ai-rules.mjs|scripts/check-harness.mjs|scripts/check-harness.test.mjs|scripts/verify-task.mjs|scripts/verify-full.mjs|.githooks/pre-commit|docs/AI_DEV_PLAYBOOK.md)
           printf '%s\n' "$file"
           ;;
       esac

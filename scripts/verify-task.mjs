@@ -2,14 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import {
-  createResolver,
-  getExtRegex,
-  isConfigured,
-  normalizeRelPath,
-  stripCommentsPreserveLines,
-  toPosix,
-} from "./harness-utils.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -29,7 +21,10 @@ const ROOT = path.resolve(
 const CONFIG_PATH = path.join(ROOT, "harness.config.json");
 const PLACEHOLDER_RE = /\{\{[A-Z0-9_]+\}\}/;
 
-const toRelPosix = (p) => toPosix(p).replace(/^\.\//, "");
+const toRelPosix = (p) => p.split(path.sep).join("/").replace(/^\.\//, "");
+const normalizeRelPath = (p) => p.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+const isConfigured = (val) =>
+  typeof val === "string" && val.trim().length > 0 && val.trim() !== "該当なし" && !PLACEHOLDER_RE.test(val);
 
 function fail(msg, fix) {
   console.error(`[verify:task] FAIL: ${msg}`);
@@ -85,14 +80,12 @@ function collectChangedFiles() {
     addAll(modifiedTracked, runGitLines(["diff", "--diff-filter=MDR", "--name-only", `${baseRef}...HEAD`]));
   }
 
-  // Working tree changes (unstaged, staged, untracked)
   addAll(files, runGitLines(["diff", "--name-only"]));
   addAll(files, runGitLines(["diff", "--cached", "--name-only"]));
   addAll(files, runGitLines(["ls-files", "--others", "--exclude-standard"]));
   addAll(modifiedTracked, runGitLines(["diff", "--diff-filter=MDR", "--name-only"]));
   addAll(modifiedTracked, runGitLines(["diff", "--cached", "--diff-filter=MDR", "--name-only"]));
 
-  // If working tree is clean and no --base was given, fall back to latest commit diff
   if (files.size === 0 && !baseRef) {
     const hasPrev = runGitLines(["rev-parse", "--verify", "HEAD~1"]);
     if (hasPrev) {
@@ -105,79 +98,24 @@ function collectChangedFiles() {
 }
 
 const SCHEMA_OR_MIGRATION_RE = /(?:^|\/)(?:migrations?|prisma|drizzle)\/|\.(?:sql|prisma)$/i;
-
-function collectSourceFiles(dir, extRe) {
-  if (!fs.existsSync(dir)) return [];
-  const out = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...collectSourceFiles(full, extRe));
-    else if (extRe.test(entry.name)) out.push(full);
-  }
-  return out;
-}
-
-/**
- * 変更されたスライスを import している呼び出し元スライスを逆引き（推移閉包）して検証対象へ追加する。
- * @param {string[]} directSlices @param {any} config
- */
-function expandDependentSlices(directSlices, config) {
-  if (directSlices.length === 0 || !isConfigured(config.boundary?.sliceDir)) {
-    return { allSlices: directSlices, propagated: [] };
-  }
-  const sliceNorm = normalizeRelPath(config.boundary.sliceDir);
-  const slicePrefix = `${sliceNorm}/`;
-  const sliceRootAbs = path.join(ROOT, sliceNorm);
-  if (!fs.existsSync(sliceRootAbs)) {
-    return { allSlices: directSlices, propagated: [] };
-  }
-
-  const extRe = getExtRegex(config);
-  const { resolveLocal, createImportRe } = createResolver(ROOT, config, extRe);
-  const importRe = createImportRe();
-
-  /** @type {Map<string, Set<string>>} */
-  const reverseDeps = new Map();
-  for (const entry of fs.readdirSync(sliceRootAbs, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name.startsWith("_")) continue;
-    const fromSlice = entry.name;
-    for (const fileAbs of collectSourceFiles(path.join(sliceRootAbs, fromSlice), extRe)) {
-      const raw = stripCommentsPreserveLines(fs.readFileSync(fileAbs, "utf8"));
-      importRe.lastIndex = 0;
-      let m;
-      while ((m = importRe.exec(raw)) !== null) {
-        const specifier = m[1] || m[2] || m[3];
-        if (!specifier) continue;
-        const target = resolveLocal(fileAbs, specifier);
-        if (!target || !target.startsWith(slicePrefix)) continue;
-        const toSlice = target.slice(slicePrefix.length).split("/")[0];
-        if (!toSlice || toSlice === fromSlice) continue;
-        let set = reverseDeps.get(toSlice);
-        if (!set) {
-          set = new Set();
-          reverseDeps.set(toSlice, set);
-        }
-        set.add(fromSlice);
-      }
-    }
-  }
-
-  const visited = new Set(directSlices);
-  const queue = [...directSlices];
-  const propagated = [];
-  while (queue.length > 0) {
-    const cur = queue.shift();
-    for (const importer of reverseDeps.get(cur) ?? []) {
-      if (!visited.has(importer)) {
-        visited.add(importer);
-        propagated.push(importer);
-        queue.push(importer);
-      }
-    }
-  }
-  return { allSlices: [...visited].sort(), propagated: propagated.sort() };
-}
+const AUTH_PATH_RE = /(^|[\/._-])(?:auth|authentication|authorization)([\/._-]|$)/i;
+const ROOT_CONFIG_RE =
+  /^(?:tsconfig(?:\.[^/]+)?\.json|(?:eslint|prettier|vitest|jest|playwright|vite|next|nuxt|svelte|astro|remix|tailwind|postcss|drizzle|prisma)\.config\.[^/]+|biome\.jsonc?|\.eslintrc(?:\.[^/]+)?|clippy\.toml|rustfmt\.toml|rust-toolchain\.toml|Makefile)$/;
+const MANIFEST_AND_LOCK_FILES = [
+  "package.json",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  "Cargo.toml",
+  "Cargo.lock",
+  "go.mod",
+  "go.sum",
+  "pyproject.toml",
+  "uv.lock",
+  "poetry.lock",
+];
 
 function classifyChanges(changedFiles, config) {
   const b = config.boundary ?? {};
@@ -200,9 +138,7 @@ function classifyChanges(changedFiles, config) {
     for (const p of config.verify.fullTriggerPaths) {
       if (isConfigured(p)) {
         const norm = normalizeRelPath(p);
-        if (norm) {
-          fullTriggerPrefixes.push(`${norm}/`);
-        }
+        if (norm) fullTriggerPrefixes.push(`${norm}/`);
       }
     }
   }
@@ -210,23 +146,14 @@ function classifyChanges(changedFiles, config) {
   const productSpec = isConfigured(config.sdd?.productSpecPath)
     ? normalizeRelPath(config.sdd.productSpecPath)
     : "docs/PRODUCT_SPEC.md";
-  const manifestFile = config.deps?.manifest === null ? null : (config.deps?.manifest ?? "package.json");
   const fullTriggerExact = new Set([
     "harness.config.json",
     "AGENTS.md",
     productSpec,
     ".github/workflows/ci.yml",
     ".mwgrc",
-    "package-lock.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "bun.lock",
-    "bun.lockb",
-    ...(isConfigured(manifestFile) ? [normalizeRelPath(manifestFile)] : []),
+    ...MANIFEST_AND_LOCK_FILES,
   ]);
-  const rootConfigRe =
-    /^(?:tsconfig(?:\.[^/]+)?\.json|(?:eslint|prettier|vitest|jest|playwright|vite|next|nuxt|svelte|astro|remix|tailwind|postcss|drizzle|prisma)\.config\.[^/]+|biome\.jsonc?|\.eslintrc(?:\.[^/]+)?)$/;
-  const authPathRe = /(^|[\/._-])(?:auth|authentication|authorization)([\/._-]|$)/i;
 
   const fullReasons = [];
   const sliceSet = new Set();
@@ -234,8 +161,8 @@ function classifyChanges(changedFiles, config) {
   for (const file of changedFiles) {
     const isExactFull = fullTriggerExact.has(file);
     const isPrefixFull = fullTriggerPrefixes.some((p) => file === p.slice(0, -1) || file.startsWith(p));
-    const isRootConfig = rootConfigRe.test(file);
-    const isAuth = authPathRe.test(file);
+    const isRootConfig = ROOT_CONFIG_RE.test(file);
+    const isAuth = AUTH_PATH_RE.test(file);
     const isSchemaOrMigration = SCHEMA_OR_MIGRATION_RE.test(file);
 
     if (isExactFull || isPrefixFull || isRootConfig || isAuth || isSchemaOrMigration) {
@@ -264,34 +191,15 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
   const changedSet = new Set(changedFiles);
   const b = config.boundary ?? {};
   const sdd = config.sdd ?? {};
-  const exts = config.sourceExtensions ?? [".ts", ".tsx", ".js", ".jsx"];
-  const extRe = new RegExp(`(${exts.map((e) => e.replace(".", "\\.")).join("|")})$`);
   const specName = sdd.specFileName ?? "SPEC.md";
   const unitRe = new RegExp(sdd.unitTestRegex ?? "\\.(test|spec)\\.(ts|tsx|js|jsx)$");
   const e2eRe = new RegExp(sdd.e2eTestRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
   const productSpec = isConfigured(sdd.productSpecPath) ? normalizeRelPath(sdd.productSpecPath) : "docs/PRODUCT_SPEC.md";
   const sliceNorm = isConfigured(b.sliceDir) ? normalizeRelPath(b.sliceDir) : null;
   const slicePrefix = sliceNorm ? `${sliceNorm}/` : null;
-  const rawApis = Array.isArray(b.publicApiFiles)
-    ? b.publicApiFiles.filter(isConfigured)
-    : isConfigured(b.publicApiFile)
-      ? [b.publicApiFile]
-      : ["index.ts"];
-  const apiBases = new Set(rawApis.map((f) => f.replace(extRe, "").replace(/^\/+|\/+$/g, "")));
-  const authPathRe = /(^|[\/._-])(?:auth|authentication|authorization)([\/._-]|$)/i;
-  const rootConfigRe =
-    /^(?:tsconfig(?:\.[^/]+)?\.json|(?:eslint|prettier|vitest|jest|playwright|vite|next|nuxt|svelte|astro|remix|tailwind|postcss|drizzle|prisma)\.config\.[^/]+|biome\.jsonc?|\.eslintrc(?:\.[^/]+)?)$/;
-  const configExact = new Set([
-    "harness.config.json",
-    "AGENTS.md",
-    ".mwgrc",
-    "package.json",
-    "package-lock.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "bun.lock",
-    "bun.lockb",
-  ]);
+  const rawApis = Array.isArray(b.publicApiFiles) ? b.publicApiFiles.filter(isConfigured) : [];
+  const apiExact = new Set(rawApis.map((f) => f.replace(/^\/+|\/+$/g, "")));
+  const configExact = new Set(["harness.config.json", "AGENTS.md", ".mwgrc", ...MANIFEST_AND_LOCK_FILES]);
 
   const specs = [];
   const contractsAndData = [];
@@ -307,16 +215,16 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
       file === specName ||
       file.startsWith("docs/decisions/");
     const isSlicePublicApi =
-      Boolean(slicePrefix && file.startsWith(slicePrefix)) &&
+      Boolean(slicePrefix && file.startsWith(slicePrefix) && apiExact.size > 0) &&
       (() => {
         const rest = file.slice(slicePrefix.length).split("/");
-        return rest.length === 2 && apiBases.has(rest[1].replace(extRe, ""));
+        return rest.length === 2 && apiExact.has(rest[1]);
       })();
     const isContractOrSchema = isSlicePublicApi || SCHEMA_OR_MIGRATION_RE.test(file);
     const isSecOrCfg =
-      authPathRe.test(file) ||
+      AUTH_PATH_RE.test(file) ||
       configExact.has(file) ||
-      rootConfigRe.test(file) ||
+      ROOT_CONFIG_RE.test(file) ||
       file.startsWith(".ai-rules/") ||
       file.startsWith(".github/") ||
       file.startsWith("scripts/");
@@ -359,8 +267,9 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
     }
     const summaryPath = process.env.GITHUB_STEP_SUMMARY;
     if (summaryPath) {
-      const codeOrSqlTargets = changedFiles.filter((f) => extRe.test(f) || /\.sql$/i.test(f));
-      const allowLineRe = /^\+(?!\+\+).*(?:\/\/|--)\s*harness-allow:/;
+      const nonCodeRe = /\.(?:md|txt|json|ya?ml|toml|lock)$/i;
+      const codeOrSqlTargets = changedFiles.filter((f) => !nonCodeRe.test(f) && !f.startsWith("docs/"));
+      const allowLineRe = /^\+(?!\+\+).*(?:\/\/|--|#)\s*harness-allow:/;
       let allowAdds = 0;
       if (codeOrSqlTargets.length > 0) {
         const diffCmds = baseRef
@@ -482,11 +391,9 @@ if (changedMode) {
     process.exit(res.status ?? 1);
   }
 
-  const { allSlices, propagated } = expandDependentSlices(slices, config);
-  targetSlices = allSlices;
+  targetSlices = slices;
   if (targetSlices.length > 0) {
-    const propNote = propagated.length > 0 ? ` / 依存元波及: ${propagated.join(", ")}` : "";
-    console.log(`[verify:task] --changed: 変更スライスを検出 (${slices.join(", ")}${propNote})`);
+    console.log(`[verify:task] --changed: 変更スライスを検出 (${slices.join(", ")})`);
   } else {
     console.log("[verify:task] --changed: スライス変更なし（デフォルト検証を実行します）");
   }

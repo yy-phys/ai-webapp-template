@@ -8,7 +8,6 @@
 # Core Rules / ハーネス本体（原則不変）
 # /.ai-rules/00-core-immutable.md @your-github-handle
 # /scripts/sync-ai-rules.mjs @your-github-handle
-# /scripts/harness-utils.mjs @your-github-handle
 # /scripts/check-harness.mjs @your-github-handle
 # /scripts/check-harness.test.mjs @your-github-handle
 # /scripts/verify-task.mjs @your-github-handle
