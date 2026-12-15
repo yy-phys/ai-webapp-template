@@ -7,7 +7,8 @@
 ## 1. 設計思想と適用範囲（Sweet Spot）
 
 - **言語・フレームワーク非依存（薄い汎用コア＋スタックネイティブ拡張）:** TypeScript（Next.js / Vite+React / Hono 等）、Rust（Axum / Askama + HTMX 等）、Go、Python 等の特定スタックへ固定せず、**本当に言語非依存かつ既存ツールで代替できない骨格**（ルール同期・軽量SDD・`trace`・E2E衛生・SQL安全性・単一ランナー・Review Surface・Core Rules保護）だけを薄い汎用コアとして持ちます。
-- **言語ネイティブ機構の優先（空振り `[PASS]` の排除）:** 境界分離やモック禁止・静的品質チェックを自前の正規表現パーサで抱え込むと、対象外言語で空振り `[PASS]` を起こし保守負担も増大します。本テンプレートはスタック確定後に**言語ネイティブの強制機構**（Rust なら Cargo Workspace のクレート分離＋`clippy -D warnings`、TypeScript なら ESLint / Biome / `dependency-cruiser` / `server-only`＋型チェック）へ委譲し、コンパイラが見ない層（テンプレート・CSSトークン・認可ラッパー等）だけを `scripts/project-checks/*`（`customChecks`）で薄く補います。
+- **言語ネイティブ機構の優先（空振り `[PASS]` の排除）:** 境界分離やモック禁止・静的品質チェックを自前の正規表現パーサで抱え込むと、対象外言語で空振り `[PASS]` を起こし保守負担も増大します。本テンプレートはスタック確定後に**言語ネイティブの強制機構**（Rust なら Cargo Workspace のクレート分離＋`clippy -D warnings`、TypeScript なら ESLint / Biome / `dependency-cruiser` / `server-only`＋型チェック、Go なら `internal/` 可視性＋`go/parser` テスト等）へ委譲し、コンパイラ／標準 Linter が見ない層（テンプレート・CSSトークン・認可ラッパー等）だけを `scripts/project-checks/*`（`customChecks`）で薄く補います。なお Go や Rust 等のパッケージ／クレート単位言語では、`boundary.publicApiFiles` は Review Surface 用の公開契約ファイル指定として使い、物理隠蔽は言語ネイティブの可視性機構（`internal/` サブパッケージやクレート分離）で行います。
+- **視覚デザイン・レイアウト品質の3層分担:** デザインの統一性や余白リズムは任意の `DESIGN.md` やデザイン系スキルで規定し、自動 E2E は壊れない下限（横はみ出し・ロケータ・エラー監視）に徹します。整列ズレや重なり等の視覚 QA は、UI 変更時に AI 自身が Desktop / Mobile スクリーンショットを視覚確認して自己修正する運用を推奨します。
 - **小規模から業務中規模まで精度を落とさない4つの設計軸:**
   1. **薄い汎用ハーネス＋Fail-Closed 設定検証:** `scripts/check-harness.mjs` は `harness.config.json` の未知キー／型ミスを即時ブロックし、対象ファイル 0 件のステージは必ず `[SKIP]` として誤認を防ぎます。
   2. **人間のレビュー面（Review Surface）の自動分離と多言語 `trace`:** `verify-task.mjs --changed`（または `--review-surface`）と PR CI Summary が、変更を「人間が握るべき仕様（`SPEC.md` / `PRODUCT_SPEC.md`）・公開契約・DBマイグレーション・認可/設定（`harness-allow`）・仕様未変更の既存テスト書き換え」と「機械検証に委ねるスライス内部実装」に自動分離します。中規模向けオプション `trace.enabled: true` を有効化すると、`SPEC.md` の `AC-01`... とテスト（JS/TS・Rust・Go・Python 対応）の双方向網羅を機械保証します。

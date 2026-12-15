@@ -8,7 +8,7 @@
    - `AGENTS.md` 第4章の停止条件・事前承認対象に該当する場合は実装せず「Section 4: Stop Report」を出力して待機する。
    - Project Configuration・現場拡張ハーネス変更時は `AGENTS.md` 第1章に従い理由・影響・ロールバック方針を事前合意する。
 2. **Phase 2: Read-before-Write（事前調査）**
-   - `AGENTS.md`、`docs/PRODUCT_SPEC.md`、対象または類似スライス1つ（`SPEC.md`・実装・テスト）、共有UIカタログ・トークン定義を確認する。
+   - `AGENTS.md`、`docs/PRODUCT_SPEC.md`、`DESIGN.md`（配置時）、対象または類似スライス1つ（`SPEC.md`・実装・テスト）、共有UIカタログ・トークン定義を確認する。
 3. **Phase 3: Spec First & Design（仕様確定と設計）**
    - **最初の機能スライス着手前（永続化あり）:** `docs/PRODUCT_SPEC.md` で主要エンティティの多重度と主要データ不変条件（3〜5個）を合意する。
    - **新機能・大きな仕様変更:** 実装前に「Section 2: Feature SPEC Template」で `SPEC.md` 案（横断制約が変わる場合のみ `docs/PRODUCT_SPEC.md` 更新案も）を提示し合意を得る。複数スライス一括委任時はまとめて事前提示する（明示的に事前確認省略を委任された場合のみ連続実装し完了報告でレビューを仰ぐ）。
@@ -17,7 +17,7 @@
    - 合意済み `SPEC.md` を根拠にテスト先行（バグ修正の再現テスト・受け入れ条件や純粋ロジックの先行テスト）を基本とし、`AGENTS.md` 第2・3章に従って対象スライス配下に閉じた最小Diffで実装・テストする（DBマイグレーション追加時は旧スキーマ＋既存データからの適用結合テストも1件含める）。
    - コードから読めない重要な設計判断（「なぜそうしたか」）が生じた場合のみ `docs/decisions/NNNN-*.md`（10〜20行）へ記録する。
 5. **Phase 5: Verification Gate（変更種別ごとの検証）**
-   - 実装途中は `node scripts/check-harness.mjs`（部分: `--only=<stage>`）で随時確認し、完了前は `AGENTS.md` 第3章の検証マトリクスに該当する検証コマンドの終了コード `0` を確認する（未コミットで複数領域を跨ぐ連続実装時は `verify:task <slice>` を明示指定）。
+   - 実装途中は `node scripts/check-harness.mjs`（部分: `--only=<stage>`）で随時確認し、完了前は `AGENTS.md` 第3章の検証マトリクスに該当する検証コマンドの終了コード `0` を確認する（未コミットで複数領域を跨ぐ連続実装時は `verify:task <slice>` を明示指定）。UI変更時はブラウザ／画像閲覧ツールが利用可能なら Desktop/Mobile スクリーンショットを AI 自身で視覚確認し、整列ズレ・重なり・見切れを解消する。
    - 残存する `harness-allow` は不要分を削除したうえで完了報告へ明記する。E2E実行不能な環境制約時は「Section 4: Stop Report」で中断報告する。
 6. **Phase 6: Learning Sync（振り返り＆ハーネス昇格ゲート）**
    - 想定外のエラー・Flaky・リトライ・ツール/FW仕様罠・回避策が1回でも発生した場合は `AGENTS.md` 第5章に従い記録または昇格提案を行う。
