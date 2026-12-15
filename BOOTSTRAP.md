@@ -19,9 +19,10 @@
 - **技術スタックとディレクトリ構成:**
   - 要件起点で最適な構成（必要時のみ代替1案）を簡潔に提示して合意を得る。特別な指定がない一般的な個人開発・デモ Web アプリでは、実績ある軽量スタック（例：TypeScript ベースのフロント＋必要に応じて軽量 API / 組み込み DB＋実ブラウザ E2E、フルスタック時は2口 Public API `["index.ts", "server.ts"]`）を推奨案として1案提示し、選定の手間を省く。
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
-  - ディレクトリ・境界（スライス配置先、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ、共有UIから遮断する非UI共有領域 `boundary.sharedUiForbiddenDirs`。`boundary` 走査範囲と整合させるため、Next.js App Router 等を含めアプリコードは `src/` 配下への集約を標準推奨）
+  - ディレクトリ・境界（スライス配置先、`boundary.publicApiFiles`〔フルスタック時は `["index.ts", "server.ts"]` の2口分離〕、クライアント判定 `boundary.clientFileRegex`〔Next.js RSC 等は既定の `"use client"`＋`*.client.*`、`"use client"` を使わない SPA＋API 構成は `"\\.(?:tsx|jsx|client\\.(?:ts|js))$"` を設定〕、共有ドメイン・共有UI・UIカタログ、`boundary.sharedUiForbiddenDirs`、`boundary.serverOnlyDirs`。アプリコードは `src/` 配下への集約を標準推奨）
+  - 認可・テナント境界ガード（単一ユーザー／認証なしアプリでは `該当なし`。RBAC・認証必須・マルチテナントの業務アプリでは「サーバー入口での認可/テナントコンテキスト強制ラッパー」と、未適用ハンドラや `tenantId` 条件漏れを機械検知する `scripts/project-checks/*`〔`customChecks`〕を初期構築対象に含める）
   - Web標準・UIガードレール（Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、Web標準ガイド／監査ツール〔推奨デフォルト: `modern-web-guidance`・`audit:modern-web`、閉域・不要時は `該当なし` / `null`〕、基礎HTML要素禁止・トークン強制Linter）
-  - テスト・E2E構成（単体/結合・実ブラウザE2Eツール、E2E共通監視ヘルパー、`sdd.e2eExemptSlices`、テスト環境分離）
+  - テスト・E2E構成（単体/実DB結合・実ブラウザE2Eツール、内部モック逃避を防ぐ `testHygiene`、E2E共通監視ヘルパー、`sdd.e2eExemptSlices`、仕様⇔テストID双方向トレース `trace.enabled`〔複雑な業務ルール・中規模開発では `true` 推奨、軽量小規模では `false`〕、テスト用DB分離）
   - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む。クロスプラットフォーム互換性のため `FOO=1 cmd` 等の POSIX 固有構文は避ける〕、共有層・認証・主要設定ファイル以外に追加で `verify:full` へ昇格させる `verify.fullTriggerPaths`〔ファイルまたはディレクトリの前方一致パス指定・glob非対応〕）
   - CI設定・エージェント入口（Nodeバージョン、マニフェスト、インストール・E2Eブラウザ導入・`verify:full`・失敗時アーティファクト、`AGENTS.md` を自動読み込みしないエージェント使用時の入口ファイル〔例: `CLAUDE.md`〕要否）
 
@@ -45,12 +46,19 @@
 ---
 
 ## ステップ3: アプリ土台スキャフォールディング（連続実行）
-Project Configuration はロックされていないため、人間から「設定確定だけで一度停止してほしい」と指示がない限り、**そのまま連続して `docs/AI_DEV_PLAYBOOK.md` 第2章（Scaffolding Standard Requirements）を実施**する。
-- アプリ初期化と2口 Public API 構成
-- 標準スクリプト登録（`verify:task` → `node scripts/verify-task.mjs`、`verify:full` → `node scripts/verify-full.mjs` 等）と UIガードレール Linter 設定
-- E2E共通監視ヘルパー（4xx明示除外・横はみ出し検知・状態リセット）＋初期スモークE2Eの疎通確認
-- `README.md` の起動・テストコマンドを実コマンドへ最終同期し、`node scripts/verify-full.mjs` の通過を確認
-- 立ち上げ・疎通確認中に踏んだ環境・ビルド・ツール・E2E の再現性ある罠があれば、`.ai-rules/20-project-mutable.md` へ初回記録し `node scripts/sync-ai-rules.mjs` で同期する
+Project Configuration はロックされていないため、人間から「設定確定だけで一度停止してほしい」と指示がない限り、**そのまま連続して以下の初回スキャフォールディング標準要件を実施**し、機能実装前に CI（`harness` → `verify-full`）相当の疎通を確認する（ステップ2の3 `BOOTSTRAP.md` 削除は本ステップ完了直前に行ってもよい）。
+1. **アプリ初期化と2口 Public API 構成:** フルスタック構成ではクライアント入口・サーバー入口（例: `index.ts` / `server.ts`）を分離し、`harness.config.json` の `boundary.publicApiFiles`（および非RSC構成時は `boundary.clientFileRegex`）と一致させる。
+2. **標準スクリプトと単一ランナー登録:** `package.json`（またはタスクランナー）へ `prepare`, `sync:ai-rules`, `check:ai-rules`, `check:harness`, `verify:task`（`node scripts/verify-task.mjs`）, `verify:full`（`node scripts/verify-full.mjs`）, `test:e2e`, `test:e2e:smoke`（および Web 標準監査有効時は `audit:modern-web` 等）を登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる（多重ネスト回避）。
+3. **UIガードレール・認可境界ガード・高速結合テスト基盤:**
+   - 基礎インタラクティブ要素の生HTML直書き禁止とデザイントークン強制 Linter ルールを設定する。
+   - 認証・RBAC・マルチテナント要件がある場合は、サーバー公開口／API共通の認可・テナントラッパーと、ラッパー未適用を Fail-Closed で落とす `scripts/project-checks/*` を作成して `harness.config.json` の `customChecks` へ登録する（単一ユーザー時は不要）。
+   - DB・API・認証を持つアプリでは、内部モック（`vi.mock` 等）なしで数十秒以内に決定的実行できる結合テスト共通基盤（テスト用DB分離／リセット・外部API境界のみのスタブ方針）を用意する。
+4. **E2E共通基盤と初期スモークE2E:** 選定スタックに適した軽量ヘルパーと実行設定を用意し、以下4要件を満たす。
+   - **エラー監視:** 未処理例外・意図しないコンソールエラー・5xx 応答を失敗検知しつつ、異常系検証で意図的に発生させる 4xx ログのみ明示除外可能にする。
+   - **状態独立と再現性:** テスト間で状態（DB・クライアントストレージ等）を独立させ、リロード永続化検証や並列競合を起こさない構成にする。
+   - **開発環境との非干渉:** 開発サーバと衝突せず再現性高く配信できる実行環境（ビルド済み配信や別ポート等）と適正並列度を設定する。
+   - **初期スモークE2E:** アプリシェル（主要ランドマーク・可視コントロール操作・Desktop/Mobile 横はみ出し）を検証する。
+5. **最終同期と初回検証:** `BOOTSTRAP.md` 削除済みを確認し、`README.md` の起動・検証コマンドを実コマンドへ同期する。立ち上げ中に踏んだ再現性ある罠があれば `.ai-rules/20-project-mutable.md` へ記録して `node scripts/sync-ai-rules.mjs` を実行し、`node scripts/verify-full.mjs` の通過を確認する。
 
 ---
 

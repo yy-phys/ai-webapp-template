@@ -278,16 +278,15 @@ test("sdd: validates SPEC.md, PRODUCT_SPEC.md, tests, and e2eExemptSlices", () =
     assert.equal(failRes.status, 1);
     assert.match(failRes.stderr, /src\/features\/ui-slice に実ブラウザE2Eテストがありません/);
 
-    // Substring in unrelated word (e.g. 'author' for slice 'auth') must not satisfy PRODUCT_SPEC check
-    fs.writeFileSync(path.join(dir, "docs/PRODUCT_SPEC.md"), "# Product\n- ui-slice\n- calc-core\n- author profile\n", "utf8");
+    // Parallel-safe SDD: adding a new slice does NOT require editing PRODUCT_SPEC.md
+    fs.writeFileSync(path.join(dir, "docs/PRODUCT_SPEC.md"), "# Product\n- cross-cutting rules and author role\n", "utf8");
     fs.writeFileSync(path.join(dir, "src/features/ui-slice/ui.e2e.ts"), "export {};\n", "utf8");
     fs.mkdirSync(path.join(dir, "src/features/auth"), { recursive: true });
     fs.writeFileSync(path.join(dir, "src/features/auth/SPEC.md"), "# Feature: auth\n- login\n", "utf8");
     fs.writeFileSync(path.join(dir, "src/features/auth/auth.test.ts"), "export {};\n", "utf8");
     fs.writeFileSync(path.join(dir, "src/features/auth/auth.e2e.ts"), "export {};\n", "utf8");
-    const subFailRes = runNode(CHECK_HARNESS, dir, ["--only=sdd"]);
-    assert.equal(subFailRes.status, 1);
-    assert.match(subFailRes.stderr, /スライス 'auth' が docs\/PRODUCT_SPEC\.md に記載されていません/);
+    const parallelSafeRes = runNode(CHECK_HARNESS, dir, ["--only=sdd"]);
+    assert.equal(parallelSafeRes.status, 0, parallelSafeRes.stderr);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1130,6 +1129,286 @@ test("boundary and verify-task: normalize ./ paths, handle non-ASCII git paths, 
   }
 });
 
+test("boundary (Fail-Closed): blocks client -> server.ts / *.server.* leaks and enforces flat sliceDependencies", () => {
+  const cfg = baseConfig({
+    boundary: {
+      serverOnlyDirs: ["src/shared/db"],
+      sliceDependencies: {
+        checkout: ["cart"],
+        cart: [],
+      },
+    },
+  });
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(cfg),
+    "src/shared/db/pool.ts": "export const pool = {};\n",
+    "src/features/cart/index.ts": "export const CartView = () => null;\n",
+    "src/features/cart/server.ts": 'import { pool } from "@/shared/db/pool";\nexport const getCart = () => pool;\n',
+    "src/features/cart/repo.server.ts": "export const rawRepo = 1;\n",
+    "src/features/checkout/index.ts": 'import { CartView } from "../cart";\nexport const Checkout = () => CartView();\n',
+    "src/features/checkout/server.ts": 'import { getCart } from "../cart/server";\nexport const pay = () => getCart();\n',
+    // Next.js-style Server Component (no "use client") can legitimately call server.ts
+    "src/app/checkout/page.tsx": 'import { pay } from "@/features/checkout/server";\nexport default () => pay();\n',
+  });
+  try {
+    const okRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(okRes.status, 0, okRes.stderr);
+
+    // 1. "use client" module importing server.ts or serverOnlyDirs -> FAIL
+    fs.writeFileSync(
+      path.join(dir, "src/features/checkout/PayButton.tsx"),
+      '"use client";\nimport { getCart } from "../cart/server";\nexport const PayButton = () => getCart();\n',
+      "utf8"
+    );
+    // 2. *.client.ts importing *.server.ts -> FAIL
+    fs.writeFileSync(
+      path.join(dir, "src/features/cart/sync.client.ts"),
+      'import { rawRepo } from "./repo.server";\nexport const s = rawRepo;\n',
+      "utf8"
+    );
+    // 3. Slice client barrel (index.ts) re-exporting ./server -> FAIL
+    fs.writeFileSync(
+      path.join(dir, "src/features/cart/index.ts"),
+      'export const CartView = () => null;\nexport * from "./server";\n',
+      "utf8"
+    );
+    // 4. Undeclared flat slice dependency (cart -> checkout when cart: []) -> FAIL
+    fs.writeFileSync(
+      path.join(dir, "src/features/cart/upsell.ts"),
+      'import { Checkout } from "../checkout";\nexport const u = Checkout;\n',
+      "utf8"
+    );
+
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=boundary"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /"use client" モジュール .* からサーバー専用モジュール \(\.\.\/cart\/server\) を参照できません/);
+    assert.match(failRes.stderr, /クライアント専用ファイル .* からサーバー専用モジュール \(\.\/repo\.server\) を参照できません/);
+    assert.match(failRes.stderr, /クライアント公開口 \(src\/features\/cart\/index\.ts\) からサーバー専用モジュール \(\.\/server\) を参照できません/);
+    assert.match(failRes.stderr, /スライス 'cart' -> 'checkout' の依存が boundary\.sliceDependencies に宣言されていません/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("test-hygiene: blocks .only, unallowed .skip/.todo, and internal mock-escape while auditing external boundary stubs", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "src/features/pay/pay.integration.test.ts": [
+      'import { test, vi } from "vitest";',
+      "// harness-allow: 外部決済API Stripe SDKの通信境界スタブ",
+      'vi.mock("stripe", () => ({ default: class {} }));',
+      'test("commits payment row to real test DB", async () => {});',
+    ].join("\n"),
+  });
+  try {
+    const okRes = runNode(CHECK_HARNESS, dir, ["--only=test-hygiene"]);
+    assert.equal(okRes.status, 0, okRes.stderr);
+    assert.match(okRes.stdout, /\[INFO\] harness-allow 検出 \(1件\)/);
+    assert.match(okRes.stdout, /外部決済API Stripe SDKの通信境界スタブ/);
+
+    fs.writeFileSync(
+      path.join(dir, "src/features/pay/bad.test.ts"),
+      [
+        'import { test, vi } from "vitest";',
+        'vi.mock("@/shared/db", () => ({}));',
+        'test.only("focused", () => {});',
+        'test.todo("unimplemented");',
+      ].join("\n"),
+      "utf8"
+    );
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=test-hygiene"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /モジュールモック（vi\.mock \/ jest\.mock 等）が検出されました/);
+    assert.match(failRes.stderr, /\.only\(\) が残っています/);
+    assert.match(failRes.stderr, /\.skip\(\) \/ \.fixme\(\) \/ \.todo\(\) が含まれています/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("trace stage: skips by default, enforces 1-to-1 SPEC.md AC-* <-> slice test coverage, and rejects orphans/skips", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "docs/PRODUCT_SPEC.md": "# Product\n- Cross-cutting tenant rule\n",
+    "src/features/invoice/SPEC.md": [
+      "# Feature: Invoice",
+      "## 受け入れ基準",
+      "- [ ] AC-01: Draft invoice can be issued in DB",
+      "- [ ] AC-02: Issued invoice renders total",
+    ].join("\n"),
+    "src/features/invoice/invoice.test.ts": 'test("AC-01 issues draft invoice in real DB", () => {});\n',
+    "src/features/invoice/invoice.e2e.ts": 'test("AC-02 shows total", async () => {});\n',
+  });
+  try {
+    // 1. Default config skips trace cleanly
+    const skipRes = runNode(CHECK_HARNESS, dir, ["--only=trace"]);
+    assert.equal(skipRes.status, 0, skipRes.stderr);
+    assert.match(skipRes.stdout, /\[SKIP\] trace:/);
+
+    // 2. Enable trace -> valid bidirectional AC-* trace passes
+    fs.writeFileSync(
+      path.join(dir, "harness.config.json"),
+      JSON.stringify({ ...baseConfig(), trace: { enabled: true } }),
+      "utf8"
+    );
+    const passRes = runNode(CHECK_HARNESS, dir, ["--only=trace"]);
+    assert.equal(passRes.status, 0, passRes.stderr);
+
+    // 3. Uncovered AC, orphan AC-99, and skipped AC test must all fail
+    fs.writeFileSync(
+      path.join(dir, "src/features/invoice/invoice.test.ts"),
+      ['test.skip("AC-01 skipped oracle", () => {});', 'test("AC-99 orphan ref", () => {});'].join("\n"),
+      "utf8"
+    );
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=trace"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /AC-01.*skip \/ \.todo \/ \.fixme は使用できません/);
+    assert.match(failRes.stderr, /受け入れ基準 'AC-01' を検証するテストがありません/);
+    assert.match(failRes.stderr, /存在しない受け入れ基準 ID 'AC-99'/);
+
+    // 4. SPEC.md without any AC-* IDs fails vacuous check
+    fs.writeFileSync(path.join(dir, "src/features/invoice/SPEC.md"), "# Feature: Invoice\n- plain bullet\n", "utf8");
+    fs.writeFileSync(path.join(dir, "src/features/invoice/invoice.test.ts"), 'test("ok", () => {});\n', "utf8");
+    const noAcRes = runNode(CHECK_HARNESS, dir, ["--only=trace"]);
+    assert.equal(noAcRes.status, 1);
+    assert.match(noAcRes.stderr, /受け入れ基準 ID（例: AC-01）が定義されていません/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verify-task --review-surface, DB auto-escalation, and reverse-dependency slice propagation work end-to-end", () => {
+  const dir = createWorkspace({
+    "docs/PRODUCT_SPEC.md": "# Product\n- Why & invariants\n",
+    "README.md": "# App\n",
+    "harness.config.json": JSON.stringify(baseConfig()),
+    "prisma/migrations/0001_init/migration.sql": "CREATE TABLE t (id INT);\n",
+    "src/features/pay/SPEC.md": "# pay\n- [ ] AC-01: ok\n",
+    "src/features/pay/index.ts": "export const Pay = () => null;\n",
+    "src/features/pay/server.ts": "export const runPay = () => true;\n",
+    "src/features/pay/internal.ts": "export const calc = 1;\n",
+    "src/features/pay/pay.test.ts": 'test("AC-01", () => {});\n',
+    "src/features/receipt/SPEC.md": "# receipt\n- [ ] AC-01: receipt\n",
+    "src/features/receipt/index.ts": 'import { Pay } from "@/features/pay";\nexport const Receipt = () => Pay();\n',
+    "src/features/receipt/receipt.test.ts": 'test("AC-01", () => {});\n',
+  });
+
+  try {
+    // 1. verify-task --review-surface separates human review surface (including spec-less existing test edits) from internal code
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    assert.equal(git(["add", "-A"]).status, 0);
+    assert.equal(git(["commit", "-m", "init"]).status, 0);
+
+    fs.appendFileSync(path.join(dir, "src/features/pay/SPEC.md"), "- [ ] AC-02: retry safe\n", "utf8");
+    fs.appendFileSync(path.join(dir, "src/features/pay/server.ts"), "export const v2 = 1;\n", "utf8");
+    fs.appendFileSync(path.join(dir, "prisma/migrations/0001_init/migration.sql"), "-- idx\n", "utf8");
+    fs.appendFileSync(path.join(dir, "src/features/pay/internal.ts"), "export const calc2 = 2;\n", "utf8");
+    // Synced test edit (pay/SPEC.md also changed -> machine-verified)
+    fs.appendFileSync(path.join(dir, "src/features/pay/pay.test.ts"), "// test2\n", "utf8");
+    // Unexplained existing test edit (receipt/SPEC.md NOT changed -> surfaced as oracle drift warning!)
+    fs.appendFileSync(path.join(dir, "src/features/receipt/receipt.test.ts"), "// weakened?\n", "utf8");
+
+    const summaryFile = path.join(dir, ".step-summary.md");
+    const surfaceRes = spawnSync(
+      process.execPath,
+      [VERIFY_TASK, `--root=${dir}`, "--review-surface", "--github-summary"],
+      {
+        encoding: "utf8",
+        env: { ...process.env, HARNESS_ROOT: dir, GITHUB_STEP_SUMMARY: summaryFile },
+      }
+    );
+    assert.equal(surfaceRes.status, 0, surfaceRes.stderr);
+    assert.match(surfaceRes.stdout, /仕様・Why \(1\): src\/features\/pay\/SPEC\.md/);
+    assert.match(
+      surfaceRes.stdout,
+      /公開契約・DB変更 \(2\): prisma\/migrations\/0001_init\/migration\.sql, src\/features\/pay\/server\.ts/
+    );
+    assert.match(surfaceRes.stdout, /認可・設定・ガード \(0\): なし/);
+    assert.match(surfaceRes.stdout, /仕様未変更の既存テスト変更 \(1\): \[要確認\] src\/features\/receipt\/receipt\.test\.ts/);
+    assert.match(surfaceRes.stdout, /スライス内部実装・新規\/同期テスト: 2 ファイル/);
+    assert.match(surfaceRes.stdout, /::warning file=src\/features\/receipt\/receipt\.test\.ts::/);
+    const mdSummary = fs.readFileSync(summaryFile, "utf8");
+    assert.match(mdSummary, /### Human Review Surface/);
+    assert.match(mdSummary, /- `src\/features\/receipt\/receipt\.test\.ts`/);
+    fs.rmSync(summaryFile);
+
+    // 3. DB migration SQL edit automatically escalates verify-task --changed to verify:full
+    const dbEscalateRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(dbEscalateRes.status, 0, dbEscalateRes.stderr);
+    assert.match(dbEscalateRes.stdout, /verify:full へ昇格/);
+    assert.match(dbEscalateRes.stdout, /prisma\/migrations\/0001_init\/migration\.sql/);
+
+    // 4. Reverse-dependency propagation: editing 'pay' without full-triggers automatically runs dependent slice 'receipt' too
+    assert.equal(git(["checkout", "--", "."]).status, 0);
+    fs.appendFileSync(path.join(dir, "src/features/pay/internal.ts"), "export const calc3 = 3;\n", "utf8");
+    const propRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(propRes.status, 0, propRes.stderr);
+    assert.match(propRes.stdout, /依存元波及: receipt/);
+    assert.match(propRes.stdout, /unit:pay/);
+    assert.match(propRes.stdout, /unit:receipt/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("migration-safety: skips when no SQL, blocks destructive DDL & non-default NOT NULL ADD COLUMN, and audits allows", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+  });
+  try {
+    // 1. Skips cleanly when no SQL migration exists
+    const skipRes = runNode(CHECK_HARNESS, dir, ["--only=migration-safety"]);
+    assert.equal(skipRes.status, 0, skipRes.stderr);
+    assert.match(skipRes.stdout, /\[SKIP\] migration-safety:/);
+
+    // 2. Additive SQL, comments, string literals, and allowed destructive phase pass cleanly
+    const migFile = path.join(dir, "prisma/migrations/0002_update/migration.sql");
+    fs.mkdirSync(path.dirname(migFile), { recursive: true });
+    fs.writeFileSync(
+      migFile,
+      [
+        "-- DROP TABLE old_comments_do_not_trigger;",
+        "CREATE TABLE invoices (id TEXT PRIMARY KEY, amount INT NOT NULL);",
+        "INSERT INTO audit_log (note) VALUES ('DROP TABLE users; TRUNCATE invoices;');",
+        "ALTER TABLE invoices ADD COLUMN currency TEXT NOT NULL DEFAULT 'JPY';",
+        "ALTER TABLE invoices ADD COLUMN tax_rate NUMERIC(5, 2) DEFAULT 0.10 NOT NULL;",
+        "-- harness-allow: 参照削除リリース完了後の旧カラム削除フェーズ2",
+        "ALTER TABLE invoices DROP COLUMN legacy_flag;",
+      ].join("\n"),
+      "utf8"
+    );
+    const okRes = runNode(CHECK_HARNESS, dir, ["--only=migration-safety"]);
+    assert.equal(okRes.status, 0, okRes.stderr);
+    assert.match(okRes.stdout, /\[INFO\] harness-allow 検出 \(1件\)/);
+    assert.match(okRes.stdout, /旧カラム削除フェーズ2/);
+
+    // 3. Unapproved DROP TABLE, DROP COLUMN, TRUNCATE, and ADD COLUMN ... NOT NULL without DEFAULT fail
+    fs.writeFileSync(
+      migFile,
+      [
+        "ALTER TABLE invoices\n  ADD COLUMN tenant_id TEXT NOT NULL;",
+        "ALTER TABLE invoices DROP COLUMN amount;",
+        "TRUNCATE TABLE invoices;",
+        "DROP TABLE invoices;",
+      ].join("\n"),
+      "utf8"
+    );
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=migration-safety"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /後方互換性のない NOT NULL カラム追加（DEFAULT 未指定）/);
+    assert.match(failRes.stderr, /破壊的DDL \(DROP COLUMN\)/);
+    assert.match(failRes.stderr, /データ全削除DDL \(TRUNCATE\)/);
+    assert.match(failRes.stderr, /破壊的DDL \(DROP TABLE\)/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("template integrity: harness.config.json, pre-commit syntax, and Core Rules protection lists stay in sync", () => {
   const repoRoot = path.resolve(SCRIPT_DIR, "..");
 
@@ -1142,6 +1421,15 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
   assert.equal(e2eSliceStep?.skipIfE2eExempt, true);
   const bootstrapExists = fs.existsSync(path.join(repoRoot, "BOOTSTRAP.md"));
   assert.equal(Boolean(parsedConfig._initRequired), bootstrapExists);
+  if (bootstrapExists) {
+    assert.equal("requireSliceInProductSpec" in (parsedConfig.sdd ?? {}), false);
+    assert.equal("trace" in parsedConfig, false);
+    assert.equal("testHygiene" in parsedConfig, false);
+    assert.equal("contexts" in parsedConfig, false);
+    assert.equal("contextBudget" in parsedConfig, false);
+  }
+  const coreRulesText = fs.readFileSync(path.join(repoRoot, ".ai-rules/00-core-immutable.md"), "utf8");
+  assert.doesNotMatch(coreRulesText, /MODULE:/, "00-core-immutable.md must not contain conditional MODULE tags");
 
   // 2. .githooks/pre-commit must pass POSIX shell syntax check
   const hookPath = path.join(repoRoot, ".githooks/pre-commit");

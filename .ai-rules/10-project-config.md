@@ -28,12 +28,12 @@
 - **テスト環境分離・デバッグ（テスト用DB・ローカルサーバ自動起動・トレース保存・10スライス超時の並列化方針）:** {{E2E_ENV_ISOLATION_AND_TRACE_POLICY}}
 
 ## 検証コマンド（単一Nodeプロセス直列ランナー）
-- 各ステップの実コマンド定義は `harness.config.json` の `verify` を唯一の真実とする（実行内容の確認は `--dry-run`）。
-- `check:harness`: `node scripts/check-harness.mjs`（部分再実行: `--only=<stage>`、全件: `--all`）
-- `verify:task`: `node scripts/verify-task.mjs [slice | --changed]`（`--changed` は `git diff` から変更スライスを自動特定し、共有領域・認証・設定変更時は自動で `verify:full` へ昇格）
-- `verify:full`: `node scripts/verify-full.mjs`
+- 各ステップの実コマンドは `harness.config.json` の `verify` を唯一の真実とする（確認は `--dry-run`、変更面分類は `--review-surface`）。
+- `check:harness`: `node scripts/check-harness.mjs`（部分: `--only=<stage>`、全件: `--all`）
+- `verify:task`: `node scripts/verify-task.mjs [slice | --changed]` ／ `verify:full`: `node scripts/verify-full.mjs`
 
 ## 運用・安全境界
+- **認可・テナント境界ガード（単一ユーザー時は `該当なし`）:** {{AUTH_AND_TENANT_GUARD_POLICY}}
 - **事前承認が必要な操作:** {{PRE_APPROVAL_OPERATIONS}}
 - **許可ローカルDBコマンド:** {{ALLOWED_LOCAL_DB_COMMANDS}}
 - **Git運用:** {{GIT_POLICY}}

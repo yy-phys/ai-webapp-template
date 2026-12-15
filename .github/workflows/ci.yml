@@ -156,6 +156,12 @@ jobs:
             fi
           fi
 
+      - name: Summarize Human Review Surface on PR
+        if: steps.state.outputs.initialized == 'true' && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/verify-task.mjs --review-surface --github-summary --base="${BASE_SHA}"
+
   verify-full:
     name: Full Verification (verify:full)
     needs: harness

@@ -21,7 +21,18 @@ const selectedStages = onlyArg
       .filter(Boolean)
   : null;
 
-const VALID_STAGES = ["rules", "deps", "boundary", "sdd", "ui-catalog", "e2e-hygiene", "custom"];
+const VALID_STAGES = [
+  "rules",
+  "deps",
+  "boundary",
+  "sdd",
+  "trace",
+  "ui-catalog",
+  "test-hygiene",
+  "e2e-hygiene",
+  "migration-safety",
+  "custom",
+];
 
 if (selectedStages) {
   const unknown = selectedStages.filter((s) => !VALID_STAGES.includes(s));
@@ -342,13 +353,16 @@ function stripCommentsPreserveLines(source) {
 }
 
 /**
- * Check `// harness-allow: <reason>` on any of the given 0-based line indices (inline or standalone)
- * or as a standalone comment on the immediately preceding line.
+ * Check `<commentPrefix> harness-allow: <reason>` on any of the given 0-based line indices
+ * (inline or standalone) or as a standalone comment on the immediately preceding line.
  * Returns { allowed: boolean, invalidReason: boolean, reason: string }
  * @param {string[]} rawLines
  * @param {number[]} lineIndices 0-based
+ * @param {string} [commentPrefix] regex source for comment leader (default `\\/\\/`)
  */
-function checkAllowDirective(rawLines, lineIndices) {
+function checkAllowDirective(rawLines, lineIndices, commentPrefix = "\\/\\/") {
+  const inlineRe = new RegExp(`(?:${commentPrefix})\\s*harness-allow(?::(.*))?$`);
+  const precedingRe = new RegExp(`^\\s*(?:${commentPrefix})\\s*harness-allow(?::(.*))?$`);
   const inlineIndices = new Set(lineIndices);
   const precedingIndices = new Set();
   for (const idx of lineIndices) {
@@ -358,24 +372,18 @@ function checkAllowDirective(rawLines, lineIndices) {
   }
   let sawInvalid = false;
   for (const idx of inlineIndices) {
-    const line = rawLines[idx] ?? "";
-    const match = line.match(/\/\/\s*harness-allow(?::(.*))?$/);
+    const match = (rawLines[idx] ?? "").match(inlineRe);
     if (match) {
       const reason = (match[1] ?? "").trim();
-      if (reason.length >= 5) {
-        return { allowed: true, invalidReason: false, reason };
-      }
+      if (reason.length >= 5) return { allowed: true, invalidReason: false, reason };
       sawInvalid = true;
     }
   }
   for (const idx of precedingIndices) {
-    const line = rawLines[idx] ?? "";
-    const match = line.match(/^\s*\/\/\s*harness-allow(?::(.*))?$/);
+    const match = (rawLines[idx] ?? "").match(precedingRe);
     if (match) {
       const reason = (match[1] ?? "").trim();
-      if (reason.length >= 5) {
-        return { allowed: true, invalidReason: false, reason };
-      }
+      if (reason.length >= 5) return { allowed: true, invalidReason: false, reason };
       sawInvalid = true;
     }
   }
@@ -389,6 +397,118 @@ function lineIndexAt(text, index) {
     if (text.charCodeAt(i) === 10) line++;
   }
   return line;
+}
+
+/** @param {string} name */
+const isListableDirName = (name) => !name.startsWith(".") && !name.startsWith("_") && !IGNORED_DIRS.has(name);
+
+/** @param {string} absDir */
+function listSubdirs(absDir) {
+  if (!fs.existsSync(absDir) || !fs.statSync(absDir).isDirectory()) return [];
+  return fs
+    .readdirSync(absDir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && isListableDirName(e.name))
+    .map((e) => e.name)
+    .sort();
+}
+
+/** @param {string} raw */
+const countLines = (raw) => {
+  const content = raw.replace(/\r\n/g, "\n").trim();
+  return content ? content.split("\n").length : 0;
+};
+
+function getExtRegex(config) {
+  const exts = config.sourceExtensions ?? [".ts", ".tsx", ".js", ".jsx"];
+  return new RegExp(`(${exts.map((e) => e.replace(".", "\\.")).join("|")})$`);
+}
+
+/**
+ * Public API ファイル名の配列を拡張子なしのベース名へ正規化する（未設定時は index）。
+ * @param {unknown} files @param {RegExp} extRegex
+ */
+function toPublicApiBases(files, extRegex) {
+  const list = Array.isArray(files) ? files.filter(isConfigured) : [];
+  const effective = list.length > 0 ? list : ["index"];
+  return {
+    bases: [...new Set(effective.map((f) => f.replace(extRegex, "").replace(/^\/+|\/+$/g, "")))],
+    label: effective.join(" / "),
+  };
+}
+
+/** @param {string} target @param {string} base @param {string[]} apiBases */
+const isPublicApiAt = (target, base, apiBases) =>
+  (apiBases.includes("index") && target === base) || apiBases.some((apiBase) => target === `${base}/${apiBase}`);
+
+/**
+ * フラットスライス（boundary.sliceDir 直下）を列挙する。
+ * @param {any} config
+ */
+function listSlices(config) {
+  /** @type {Array<{ name: string, relDir: string, absDir: string }>} */
+  const out = [];
+  const sliceDirRel = config.boundary?.sliceDir;
+  if (isConfigured(sliceDirRel)) {
+    const rel = normalizeRelPath(sliceDirRel);
+    for (const name of listSubdirs(path.join(ROOT, rel))) {
+      out.push({ name, relDir: `${rel}/${name}`, absDir: path.join(ROOT, rel, name) });
+    }
+  }
+  return out;
+}
+
+// 軽量・ゼロ依存維持のため非バックトラック正規表現で静的import/exportを抽出する。
+// 対象構文: ESMの `import "..."`, `import/export [type] ... from "..."`, 静的文字列の `import("...")`
+// 既知の限界: CommonJS `require()`、変数/テンプレートリテラルによる動的 `import()`、
+// 文字列リテラル内部に書かれた疑似 `import ... from "..."` 記述は精密解析できない。
+const IMPORT_RE_SOURCE =
+  /\bimport\s+["']([^"']+)["']|\b(?:import|export)\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\}|[\w$]+(?:\s*,\s*(?:\*\s+as\s+[\w$]+|\{[^}]*\}))?)\s+from\s+["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g
+    .source;
+
+/**
+ * エイリアス・相対パスを ROOT 相対の拡張子なしパスへ解決するリゾルバを生成する。
+ * @param {any} config @param {RegExp} extRegex
+ */
+function createResolver(config, extRegex) {
+  /** @type {Array<[string, string]>} */
+  const aliasEntries = [];
+  if (config.aliases && typeof config.aliases === "object" && !Array.isArray(config.aliases)) {
+    for (const [prefix, targetDir] of Object.entries(config.aliases)) {
+      if (isConfigured(prefix) && isConfigured(targetDir)) {
+        aliasEntries.push([prefix, normalizeRelPath(targetDir)]);
+      }
+    }
+  }
+  if (isConfigured(config.aliasPrefix) && !aliasEntries.some(([p]) => p === config.aliasPrefix)) {
+    aliasEntries.push([config.aliasPrefix, normalizeRelPath(config.srcDir)]);
+  }
+  aliasEntries.sort((a, b) => b[0].length - a[0].length);
+
+  const stripExt = (p) => p.replace(extRegex, "").replace(/\/$/, "");
+
+  /** @param {string} fromAbs @param {string} specifier */
+  const resolveLocal = (fromAbs, specifier) => {
+    for (const [prefix, baseDir] of aliasEntries) {
+      if (prefix.endsWith("/")) {
+        if (specifier.startsWith(prefix)) {
+          const rest = specifier.slice(prefix.length).replace(/^\/+/, "");
+          const joined = baseDir ? (rest ? `${baseDir}/${rest}` : baseDir) : rest;
+          return stripExt(path.posix.normalize(joined));
+        }
+      } else if (specifier === prefix || specifier.startsWith(`${prefix}/`)) {
+        const rest = specifier === prefix ? "" : specifier.slice(prefix.length + 1).replace(/^\/+/, "");
+        const joined = baseDir ? (rest ? `${baseDir}/${rest}` : baseDir) : rest;
+        return stripExt(path.posix.normalize(joined));
+      }
+    }
+    if (specifier.startsWith(".")) {
+      const resolved = path.resolve(path.dirname(fromAbs), specifier);
+      return stripExt(toPosix(path.relative(ROOT, resolved)));
+    }
+    return null;
+  };
+
+  return { resolveLocal, createImportRe: () => new RegExp(IMPORT_RE_SOURCE, "g") };
 }
 
 function loadConfig() {
@@ -505,8 +625,8 @@ function checkBoundary(config) {
     return { violations: [], skipped: `${config.srcDir} 未作成のためスキップ` };
   }
 
-  const exts = config.sourceExtensions ?? [".ts", ".tsx", ".js", ".jsx"];
-  const extRegex = new RegExp(`(${exts.map((e) => e.replace(".", "\\.")).join("|")})$`);
+  const extRegex = getExtRegex(config);
+  const stripExt = (p) => p.replace(extRegex, "").replace(/\/$/, "");
   const b = config.boundary ?? {};
   const sliceNorm = isConfigured(b.sliceDir) ? normalizeRelPath(b.sliceDir) : null;
   const slicePrefix = sliceNorm ? `${sliceNorm}/` : null;
@@ -523,6 +643,9 @@ function checkBoundary(config) {
         .filter((d) => d && d !== sharedDomainNorm)
     ),
   ];
+  const serverOnlyDirs = [
+    ...new Set((Array.isArray(b.serverOnlyDirs) ? b.serverOnlyDirs : []).filter(isConfigured).map(normalizeRelPath)),
+  ];
   const appNorm = isConfigured(b.appDir) ? normalizeRelPath(b.appDir) : null;
   const matchesApp = (target) => Boolean(appNorm && (target === appNorm || target.startsWith(`${appNorm}/`)));
   const rawPublicApis = Array.isArray(b.publicApiFiles)
@@ -530,61 +653,44 @@ function checkBoundary(config) {
     : isConfigured(b.publicApiFile)
       ? [b.publicApiFile]
       : [];
-  const publicApiFiles = rawPublicApis.length > 0 ? rawPublicApis : ["index"];
-  const publicApiBases = [...new Set(publicApiFiles.map((f) => f.replace(extRegex, "").replace(/^\/+|\/+$/g, "")))];
-  const publicApiLabel = publicApiFiles.join(" / ");
-  /** @type {Array<[string, string]>} */
-  const aliasEntries = [];
-  if (config.aliases && typeof config.aliases === "object" && !Array.isArray(config.aliases)) {
-    for (const [prefix, targetDir] of Object.entries(config.aliases)) {
-      if (isConfigured(prefix) && isConfigured(targetDir)) {
-        aliasEntries.push([prefix, normalizeRelPath(targetDir)]);
-      }
-    }
-  }
-  if (isConfigured(config.aliasPrefix) && !aliasEntries.some(([p]) => p === config.aliasPrefix)) {
-    aliasEntries.push([config.aliasPrefix, normalizeRelPath(config.srcDir)]);
-  }
-  aliasEntries.sort((a, b) => b[0].length - a[0].length);
+  const { bases: publicApiBases, label: publicApiLabel } = toPublicApiBases(rawPublicApis, extRegex);
+  const serverApiBases =
+    b.serverPublicApiFiles === null
+      ? []
+      : Array.isArray(b.serverPublicApiFiles)
+        ? [...new Set(b.serverPublicApiFiles.filter(isConfigured).map((f) => stripExt(f).replace(/^\/+|\/+$/g, "")))]
+        : publicApiBases.filter((base) => base === "server" || base.endsWith(".server"));
+  const clientApiBases = publicApiBases.filter((base) => !serverApiBases.includes(base));
+  const clientFileRe =
+    b.clientFileRegex === null
+      ? null
+      : new RegExp(isConfigured(b.clientFileRegex) ? b.clientFileRegex : "\\.client\\.(?:ts|tsx|js|jsx)$");
+  const sliceDependencies =
+    b.sliceDependencies && typeof b.sliceDependencies === "object" && !Array.isArray(b.sliceDependencies)
+      ? b.sliceDependencies
+      : null;
   const forbiddenTargets = b.forbiddenTargets ?? [];
+  const { resolveLocal, createImportRe } = createResolver(config, extRegex);
 
-  const stripExt = (p) => p.replace(extRegex, "").replace(/\/$/, "");
-
-  const resolveLocal = (fromAbs, specifier) => {
-    for (const [prefix, baseDir] of aliasEntries) {
-      if (prefix.endsWith("/")) {
-        if (specifier.startsWith(prefix)) {
-          const rest = specifier.slice(prefix.length).replace(/^\/+/, "");
-          const joined = baseDir ? (rest ? `${baseDir}/${rest}` : baseDir) : rest;
-          return stripExt(path.posix.normalize(joined));
-        }
-      } else if (specifier === prefix || specifier.startsWith(`${prefix}/`)) {
-        const rest = specifier === prefix ? "" : specifier.slice(prefix.length + 1).replace(/^\/+/, "");
-        const joined = baseDir ? (rest ? `${baseDir}/${rest}` : baseDir) : rest;
-        return stripExt(path.posix.normalize(joined));
-      }
-    }
-    if (specifier.startsWith(".")) {
-      const resolved = path.resolve(path.dirname(fromAbs), specifier);
-      return stripExt(toPosix(path.relative(ROOT, resolved)));
-    }
-    return null;
-  };
-
+  /** @param {string} relPath */
   const getSliceName = (relPath) => {
     if (!slicePrefix || !relPath.startsWith(slicePrefix)) return null;
-    const rest = relPath.slice(slicePrefix.length);
-    const seg = rest.split("/")[0];
+    const seg = relPath.slice(slicePrefix.length).split("/")[0];
     return seg || null;
   };
 
-  const isSlicePublicApi = (target, sliceName) => {
-    const base = `${slicePrefix}${sliceName}`;
-    if (publicApiBases.includes("index") && target === base) {
+  /** @param {string} target @param {string | null} toSlice */
+  const isServerOnlyTarget = (target, toSlice) => {
+    if (/\.server$/.test(target)) return true;
+    if (serverOnlyDirs.some((d) => target === d || target.startsWith(`${d}/`))) return true;
+    if (toSlice && slicePrefix && serverApiBases.some((sb) => target === `${slicePrefix}${toSlice}/${sb}`)) {
       return true;
     }
-    return publicApiBases.some((apiBase) => target === `${base}/${apiBase}`);
+    return false;
   };
+
+  const violations = [];
+  const allows = [];
 
   const matchesForbiddenTarget = (target, ng) => {
     const normalizedNg = normalizeRelPath(ng);
@@ -600,15 +706,8 @@ function checkBoundary(config) {
     );
   };
 
-  // 軽量・ゼロ依存維持のため非バックトラック正規表現で静的import/exportを抽出する。
-  // 対象構文: ESMの `import "..."`, `import/export [type] ... from "..."`, 静的文字列の `import("...")`
-  // 既知の限界: CommonJS `require()`、変数/テンプレートリテラルによる動的 `import()`、
-  // 文字列リテラル内部に書かれた疑似 `import ... from "..."` 記述は精密解析できない。
-  const importRe =
-    /\bimport\s+["']([^"']+)["']|\b(?:import|export)\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\}|[\w$]+(?:\s*,\s*(?:\*\s+as\s+[\w$]+|\{[^}]*\}))?)\s+from\s+["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g;
+  const importRe = createImportRe();
 
-  const violations = [];
-  const allows = [];
   /** @type {Map<string, Map<string, Array<{ file: string, line: number, specifier: string, directive: { allowed: boolean, invalidReason: boolean, reason: string } }>>>} */
   const sliceEdgeRefs = new Map();
 
@@ -619,6 +718,7 @@ function checkBoundary(config) {
     const stripped = stripCommentsPreserveLines(raw);
 
     const fromSlice = getSliceName(relFile);
+    const relNoExt = stripExt(relFile);
     const isShared = sharedPrefix ? relFile.startsWith(sharedPrefix) : false;
     const isSharedUi = sharedUiPrefix ? relFile.startsWith(sharedUiPrefix) : false;
     const isSharedDomain = sharedDomainNorm
@@ -626,6 +726,24 @@ function checkBoundary(config) {
       : false;
     const isAnyShared = isShared || isSharedUi || isSharedDomain;
     const sharedLayerLabel = isShared ? b.sharedDir : isSharedUi ? b.sharedUiDir : b.sharedDomainDir;
+
+    const isUseClient = /^\s*["']use client["']\s*;?/.test(stripped);
+    const isClientNamed = Boolean(clientFileRe && clientFileRe.test(relFile));
+    const isClientSliceBarrel = Boolean(
+      fromSlice &&
+        slicePrefix &&
+        serverApiBases.length > 0 &&
+        clientApiBases.some((ab) => relNoExt === `${slicePrefix}${fromSlice}/${ab}`)
+    );
+    const clientSourceLabel = isUseClient
+      ? `"use client" モジュール (${relFile})`
+      : isClientNamed
+        ? `クライアント専用ファイル (${relFile})`
+        : isClientSliceBarrel
+          ? `クライアント公開口 (${relFile})`
+          : isSharedUi
+            ? `共有UI (${b.sharedUiDir})`
+            : null;
 
     importRe.lastIndex = 0;
     let m;
@@ -675,11 +793,25 @@ function checkBoundary(config) {
       }
 
       const toSlice = getSliceName(target);
+
+      if (!problem && clientSourceLabel && isServerOnlyTarget(target, toSlice)) {
+        problem = `${clientSourceLabel} からサーバー専用モジュール (${specifier}) を参照できません`;
+        fix = `サーバー処理は server.ts / API / Server Action 側で実行し、クライアント公開口 (index.ts) やクライアントコードへサーバー実装を漏らさないでください`;
+      }
+
       if (!problem && toSlice && fromSlice !== toSlice) {
-        if (!isSlicePublicApi(target, toSlice)) {
+        const toBase = `${slicePrefix}${toSlice}`;
+        if (!isPublicApiAt(target, toBase, publicApiBases)) {
           problem = `別スライス '${toSlice}' の内部実装 (${specifier}) を直接参照しています`;
-          fix = `'${slicePrefix}${toSlice}' の Public API (${publicApiLabel}) 経由で参照するか、共通ロジックを共有領域へ移すか、軽微な重複を許容してください`;
+          fix = `'${toBase}' の Public API (${publicApiLabel}) 経由で参照するか、共通ロジックを共有領域へ移すか、軽微な重複を許容してください`;
         } else if (fromSlice) {
+          if (sliceDependencies) {
+            const allowedDeps = Array.isArray(sliceDependencies[fromSlice]) ? sliceDependencies[fromSlice] : [];
+            if (!allowedDeps.includes(toSlice)) {
+              problem = `スライス '${fromSlice}' -> '${toSlice}' の依存が boundary.sliceDependencies に宣言されていません (${specifier})`;
+              fix = `スライス間の結合が妥当な場合のみ harness.config.json の boundary.sliceDependencies.${fromSlice} へ合意のうえ追加し、不要なら共有領域への抽出または疎結合化を検討してください`;
+            }
+          }
           const startLine = lineIndexAt(stripped, m.index);
           const endLine = lineIndexAt(stripped, m.index + m[0].length - 1);
           const directive = checkAllowDirective(rawLines, [startLine, endLine]);
@@ -836,28 +968,24 @@ function checkSdd(config) {
   const productSpecRaw = productSpecExists && productSpecPath ? fs.readFileSync(productSpecPath, "utf8") : "";
   const productSpecReady = productSpecRaw.trim().length > 0;
 
-  const sliceEntries = fs
-    .readdirSync(sliceAbs, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_"));
-
   const violations = [];
 
   if (checkProductSpec && !productSpecExists) {
     violations.push({
       msg: `${productSpecRel} が存在しません`,
-      fix: `プロダクト全体仕様 (${productSpecRel}) を作成し、機能スライス一覧を記載してください`,
+      fix: `プロダクト全体仕様 (${productSpecRel}) を作成し、目的・主要データ不変条件・横断業務ルールを記載してください`,
     });
   } else if (checkProductSpec && !productSpecReady) {
     violations.push({
       msg: `${productSpecRel} が空です`,
-      fix: `${productSpecRel} にプロダクト概要と機能スライス一覧を記載してください`,
+      fix: `${productSpecRel} にプロダクト概要と横断的な業務ルール・不変条件を記載してください`,
     });
   }
 
-  for (const entry of sliceEntries) {
-    const sliceName = entry.name;
+  const normSliceDir = normalizeRelPath(sliceDirRel);
+  for (const sliceName of listSubdirs(sliceAbs)) {
     const dirAbs = path.join(sliceAbs, sliceName);
-    const relDir = `${normalizeRelPath(sliceDirRel)}/${sliceName}`;
+    const relDir = `${normSliceDir}/${sliceName}`;
 
     // 1. SPEC.md 存在・行数チェック
     const specPath = path.join(dirAbs, specName);
@@ -867,8 +995,7 @@ function checkSdd(config) {
         fix: `docs/AI_DEV_PLAYBOOK.md の Feature SPEC Template で ${relDir}/${specName} を作成してください`,
       });
     } else {
-      const content = fs.readFileSync(specPath, "utf8").replace(/\r\n/g, "\n").trim();
-      const lines = content ? content.split("\n").length : 0;
+      const lines = countLines(fs.readFileSync(specPath, "utf8"));
       if (lines > maxLines) {
         violations.push({
           msg: `${relDir}/${specName} が上限 ${maxLines} 行を超えています (${lines} 行)`,
@@ -877,19 +1004,7 @@ function checkSdd(config) {
       }
     }
 
-    // 2. PRODUCT_SPEC.md への登録漏れチェック（単語境界で部分文字列の誤通過を防止）
-    if (checkProductSpec && productSpecReady) {
-      const escapedSlice = sliceName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const sliceMentionRe = new RegExp(`(?<![A-Za-z0-9_-])${escapedSlice}(?![A-Za-z0-9_-])`);
-      if (!sliceMentionRe.test(productSpecRaw)) {
-        violations.push({
-          msg: `スライス '${sliceName}' が ${productSpecRel} に記載されていません`,
-          fix: `${productSpecRel} の「機能スライス一覧（Living Index）」へ '${sliceName}' を追記してください`,
-        });
-      }
-    }
-
-    // 3. テストファイル存在チェック
+    // 2. テストファイル存在チェック
     const allFiles = collectFiles(dirAbs, /.*/);
     const hasUnit = allFiles.some((f) => unitRe.test(path.basename(f)) && !e2eRe.test(path.basename(f)));
     const hasE2e = allFiles.some((f) => e2eRe.test(path.basename(f)));
@@ -905,6 +1020,123 @@ function checkSdd(config) {
         msg: `${relDir} に実ブラウザE2Eテストがありません`,
         fix: `${relDir}/${specName} の主要導線・異常系を検証する E2E テスト（*.e2e.*）を追加してください（UIを持たない純粋ドメイン/API専用スライスのみ harness.config.json の sdd.e2eExemptSlices へ明示登録可）`,
       });
+    }
+  }
+
+  return { violations };
+}
+
+// --- Stage 5: trace (bidirectional SPEC.md AC-* <-> slice test traceability) ---
+function checkTrace(config) {
+  const tr = config.trace;
+  const enabled = tr === true || (tr && typeof tr === "object" && tr.enabled === true);
+  if (!enabled) {
+    return { violations: [], skipped: "trace 無効または未設定のためスキップ" };
+  }
+
+  const acSource =
+    tr && typeof tr === "object" && typeof tr.acPattern === "string" && tr.acPattern.length > 0
+      ? tr.acPattern
+      : "AC-\\d{2,}";
+  let acRe;
+  try {
+    acRe = new RegExp(`(?<![A-Za-z0-9_-])(?:${acSource})(?![A-Za-z0-9_-])`, "g");
+  } catch (err) {
+    return {
+      violations: [
+        {
+          msg: `harness.config.json の trace.acPattern 正規表現が不正です: ${err instanceof Error ? err.message : String(err)}`,
+          fix: "trace.acPattern の正規表現構文を修正してください",
+        },
+      ],
+    };
+  }
+
+  const slices = listSlices(config);
+  if (slices.length === 0) {
+    return { violations: [], skipped: "検証対象のスライスが未作成のためスキップ" };
+  }
+
+  const sdd = config.sdd ?? {};
+  const specName = sdd.specFileName ?? "SPEC.md";
+  const unitRe = new RegExp(sdd.unitTestRegex ?? "\\.(test|spec)\\.(ts|tsx|js|jsx)$");
+  const e2eRe = new RegExp(sdd.e2eTestRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
+  const isTestFileName = (name) => unitRe.test(name) || e2eRe.test(name);
+  const activeTestCallRe = /\b(?:test|it)(?:\.(?:concurrent|sequential|each|for))?\s*\(/;
+  const skippedCallRe = /\b(?:test|it|describe)\.(?:skip|todo|fixme)\s*\(/;
+
+  const violations = [];
+
+  for (const slice of slices) {
+    const specRel = `${slice.relDir}/${specName}`;
+    const specAbs = path.join(slice.absDir, specName);
+    if (!fs.existsSync(specAbs)) continue;
+
+    const specCleaned = fs.readFileSync(specAbs, "utf8").replace(/<!--[\s\S]*?-->/g, "");
+    const specAcSet = new Set(specCleaned.match(acRe) ?? []);
+    if (specAcSet.size === 0) {
+      violations.push({
+        msg: `${specRel} に受け入れ基準 ID（例: AC-01）が定義されていません`,
+        fix: `${specRel} の各受け入れ基準に AC-01, AC-02 ... を付与し、対応するテストで参照してください`,
+      });
+    }
+
+    /** @type {Set<string>} */
+    const coveredAc = new Set();
+    const sliceTests = collectFiles(slice.absDir, /.*/).filter((f) => isTestFileName(path.basename(f)));
+
+    for (const testAbs of sliceTests) {
+      const relFile = toPosix(path.relative(ROOT, testAbs));
+      const raw = fs.readFileSync(testAbs, "utf8").replace(/\r\n/g, "\n");
+      const rawLines = raw.split("\n");
+      const stripped = stripCommentsPreserveLines(raw);
+      const strippedLines = stripped.split("\n");
+      const hasActiveTest = activeTestCallRe.test(stripped);
+      /** @type {Set<number>} */
+      const skippedLines = new Set();
+
+      for (let i = 0; i < strippedLines.length; i++) {
+        if (!skippedCallRe.test(strippedLines[i])) continue;
+        skippedLines.add(i);
+        const checkIdxs = i > 0 && /^\s*\/\//.test(rawLines[i - 1]) ? [i - 1, i] : [i];
+        for (const idx of checkIdxs) {
+          skippedLines.add(idx);
+          for (const id of (rawLines[idx] ?? "").match(acRe) ?? []) {
+            violations.push({
+              msg: `${relFile}:${idx + 1}: 仕様トレース対象テスト (${id}) で .skip / .todo / .fixme は使用できません`,
+              fix: `テストを有効化してください（仕様変更時は先に ${specRel} を合意のうえ更新）`,
+            });
+          }
+        }
+      }
+
+      /** @type {Set<string>} */
+      const seenOrphans = new Set();
+      for (let i = 0; i < rawLines.length; i++) {
+        if (skippedLines.has(i)) continue;
+        for (const acId of rawLines[i].match(acRe) ?? []) {
+          if (!specAcSet.has(acId)) {
+            if (!seenOrphans.has(acId)) {
+              seenOrphans.add(acId);
+              violations.push({
+                msg: `${relFile}:${i + 1}: ${specRel} に存在しない受け入れ基準 ID '${acId}' を参照しています`,
+                fix: `${specRel} に '${acId}' を定義するか、廃止された受け入れ基準のテスト参照を整理してください`,
+              });
+            }
+          } else if (hasActiveTest) {
+            coveredAc.add(acId);
+          }
+        }
+      }
+    }
+
+    for (const acId of specAcSet) {
+      if (!coveredAc.has(acId)) {
+        violations.push({
+          msg: `${specRel} の受け入れ基準 '${acId}' を検証するテストがありません`,
+          fix: `${slice.relDir} 内のテスト名（または直前コメント）に '${acId}' を明記した検証を追加してください`,
+        });
+      }
     }
   }
 
@@ -988,7 +1220,105 @@ function checkUiCatalog(config) {
   return { violations };
 }
 
-// --- Stage 6: e2e-hygiene ---
+/**
+ * コメント除去済みテストコードを行単位でパターン検査し、harness-allow を集計する共通ヘルパー。
+ * @param {string} stage
+ * @param {string[]} files
+ * @param {Array<{ re: RegExp, allowable: boolean, msg: string, fix: string }>} patterns
+ */
+function scanFilesWithLineRules(stage, files, patterns) {
+  const violations = [];
+  const allows = [];
+  for (const fileAbs of files) {
+    const relFile = toPosix(path.relative(ROOT, fileAbs));
+    const raw = fs.readFileSync(fileAbs, "utf8").replace(/\r\n/g, "\n");
+    const rawLines = raw.split("\n");
+    const strippedLines = stripCommentsPreserveLines(raw).split("\n");
+
+    for (let i = 0; i < strippedLines.length; i++) {
+      const line = strippedLines[i];
+      for (const rule of patterns) {
+        if (!rule.re.test(line)) continue;
+        if (!rule.allowable) {
+          violations.push({ msg: `${relFile}:${i + 1}: ${rule.msg}`, fix: rule.fix });
+          continue;
+        }
+        const directive = checkAllowDirective(rawLines, [i]);
+        if (directive.invalidReason) {
+          violations.push({
+            msg: `${relFile}:${i + 1}: harness-allow の理由が不足しています`,
+            fix: "`// harness-allow: <5文字以上の具体的な理由>` を明記してください",
+          });
+        } else if (directive.allowed) {
+          allows.push({ stage, file: relFile, line: i + 1, reason: directive.reason });
+        } else {
+          violations.push({ msg: `${relFile}:${i + 1}: ${rule.msg}`, fix: rule.fix });
+        }
+      }
+    }
+  }
+  return { violations, allows };
+}
+
+// --- Stage 7: test-hygiene (unit / integration test hygiene & anti-mock-escape) ---
+function checkTestHygiene(config) {
+  const th = config.testHygiene ?? {};
+  if (th.enabled === false) {
+    return { violations: [], skipped: "testHygiene 無効のためスキップ" };
+  }
+  const configuredDirs = Array.isArray(th.dirs)
+    ? th.dirs.filter(isConfigured).map(normalizeRelPath)
+    : isConfigured(config.srcDir)
+      ? [normalizeRelPath(config.srcDir)]
+      : [];
+  if (configuredDirs.length === 0) {
+    return { violations: [], skipped: "srcDir 未設定のためスキップ" };
+  }
+
+  const sdd = config.sdd ?? {};
+  const unitRe = new RegExp(th.fileRegex ?? sdd.unitTestRegex ?? "\\.(test|spec)\\.(ts|tsx|js|jsx)$");
+  const e2eRe = new RegExp(sdd.e2eTestRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
+
+  const files = [
+    ...new Set(
+      configuredDirs.flatMap((d) =>
+        collectFiles(path.join(ROOT, d), /.*/).filter(
+          (f) => unitRe.test(path.basename(f)) && !e2eRe.test(path.basename(f))
+        )
+      )
+    ),
+  ];
+  if (files.length === 0) {
+    return { violations: [], skipped: "単体/結合テストファイル未作成のためスキップ" };
+  }
+
+  const patterns = [
+    {
+      re: /\b(?:test|describe|it)\.only\s*\(/,
+      allowable: false,
+      msg: ".only() が残っています",
+      fix: ".only() を削除し、全テストが実行される状態に戻してください",
+    },
+    {
+      re: /\b(?:test|describe|it)\.(?:skip|fixme|todo)\s*\(/,
+      allowable: true,
+      msg: ".skip() / .fixme() / .todo() が含まれています",
+      fix: "テストを実装・有効化してください（一時的な環境制約のみ `// harness-allow: <5文字以上の具体的な理由>` を明記）",
+    },
+  ];
+  if (th.forbidMocks !== false) {
+    patterns.push({
+      re: /\b(?:vi|vitest|jest)\.(?:mock|doMock|unstable_mockModule)\s*\(|\bmock\.module\s*\(/,
+      allowable: true,
+      msg: "モジュールモック（vi.mock / jest.mock 等）が検出されました",
+      fix: "内部実装・DB・認可のモック逃避は避け、実DB/実ハンドラを通す結合テストまたは純粋関数テストへ置き換えてください（決済・メール等の外部通信境界スタブのみ `// harness-allow: <5文字以上の具体的な理由>` を明記）",
+    });
+  }
+
+  return scanFilesWithLineRules("test-hygiene", files, patterns);
+}
+
+// --- Stage 8: e2e-hygiene ---
 function checkE2eHygiene(config) {
   const dirs = (config.e2eHygiene?.dirs ?? []).filter(isConfigured);
   const fileRe = new RegExp(config.e2eHygiene?.fileRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
@@ -1019,32 +1349,170 @@ function checkE2eHygiene(config) {
     },
   ];
 
+  return scanFilesWithLineRules("e2e-hygiene", files, patterns);
+}
+
+// --- Stage 9: migration-safety (Fail-Closed destructive SQL DDL guard) ---
+function stripSqlCommentsAndStrings(source) {
+  const normalized = source.replace(/\r\n/g, "\n");
+  const len = normalized.length;
+  /** @type {string[]} */
+  const out = [];
+  let i = 0;
+  while (i < len) {
+    const ch = normalized[i];
+    const next = i + 1 < len ? normalized[i + 1] : "";
+    // Line comment `-- ...`
+    if (ch === "-" && next === "-") {
+      out.push("  ");
+      i += 2;
+      while (i < len && normalized[i] !== "\n") {
+        out.push(" ");
+        i++;
+      }
+      continue;
+    }
+    // Block comment `/* ... */`
+    if (ch === "/" && next === "*") {
+      out.push("  ");
+      i += 2;
+      while (i < len) {
+        if (normalized[i] === "*" && i + 1 < len && normalized[i + 1] === "/") {
+          out.push("  ");
+          i += 2;
+          break;
+        }
+        out.push(normalized[i] === "\n" ? "\n" : " ");
+        i++;
+      }
+      continue;
+    }
+    // Single-quoted string literal `'...'` (with `''` or `\'` escape) -> blank interior to prevent false positives
+    if (ch === "'") {
+      out.push("'");
+      i++;
+      while (i < len) {
+        const c = normalized[i];
+        if (c === "'" && normalized[i + 1] === "'") {
+          out.push("  ");
+          i += 2;
+          continue;
+        }
+        if (c === "\\" && i + 1 < len) {
+          out.push(" ", normalized[i + 1] === "\n" ? "\n" : " ");
+          i += 2;
+          continue;
+        }
+        if (c === "'") {
+          out.push("'");
+          i++;
+          break;
+        }
+        out.push(c === "\n" ? "\n" : " ");
+        i++;
+      }
+      continue;
+    }
+    out.push(ch);
+    i++;
+  }
+  return out.join("");
+}
+
+function checkMigrationSafety(config) {
+  const ms = config.migrationSafety ?? {};
+  if (ms.enabled === false) {
+    return { violations: [], skipped: "migrationSafety 無効のためスキップ" };
+  }
+  const candidateDirs = Array.isArray(ms.dirs)
+    ? ms.dirs.filter(isConfigured).map(normalizeRelPath)
+    : ["migrations", "prisma/migrations", "drizzle", "supabase/migrations", "db/migrations"];
+
+  const sqlFiles = [...new Set(candidateDirs.flatMap((d) => collectFiles(path.join(ROOT, d), /\.sql$/i)))];
+  if (sqlFiles.length === 0) {
+    return { violations: [], skipped: "マイグレーションSQL未作成のためスキップ" };
+  }
+
   const violations = [];
   const allows = [];
-  for (const fileAbs of files) {
+
+  for (const fileAbs of sqlFiles) {
     const relFile = toPosix(path.relative(ROOT, fileAbs));
     const raw = fs.readFileSync(fileAbs, "utf8").replace(/\r\n/g, "\n");
     const rawLines = raw.split("\n");
-    const strippedLines = stripCommentsPreserveLines(raw).split("\n");
+    const stripped = stripSqlCommentsAndStrings(raw);
 
-    for (let i = 0; i < strippedLines.length; i++) {
-      const line = strippedLines[i];
-      for (const rule of patterns) {
-        if (!rule.re.test(line)) continue;
-        if (!rule.allowable) {
-          violations.push({ msg: `${relFile}:${i + 1}: ${rule.msg}`, fix: rule.fix });
-          continue;
+    // `;` 区切りでステートメントと対応行範囲を抽出
+    let stmtStart = 0;
+    for (let pos = 0; pos <= stripped.length; pos++) {
+      if (pos < stripped.length && stripped[pos] !== ";") continue;
+      const chunk = stripped.slice(stmtStart, pos);
+      const prevStart = stmtStart;
+      stmtStart = pos + 1;
+      const nonSpaceOffset = chunk.search(/\S/);
+      if (nonSpaceOffset === -1) continue;
+
+      const firstCharIdx = prevStart + nonSpaceOffset;
+      const lastCharIdx = prevStart + chunk.trimEnd().length - 1;
+      const startLine = lineIndexAt(stripped, firstCharIdx);
+      const endLine = lineIndexAt(stripped, Math.max(firstCharIdx, lastCharIdx));
+      const stmtText = chunk.trim();
+
+      /** @type {Array<{ msg: string, fix: string }>} */
+      const hits = [];
+      if (/\bDROP\s+TABLE\b/i.test(stmtText)) {
+        hits.push({
+          msg: "破壊的DDL (DROP TABLE) が検出されました",
+          fix: "稼働データの消失を防ぐため二段階移行（参照削除リリース後の別マイグレーション）とし、人間承認済みの場合のみ `-- harness-allow: <5文字以上の理由>` を明記してください",
+        });
+      }
+      if (/\bDROP\s+COLUMN\b/i.test(stmtText)) {
+        hits.push({
+          msg: "破壊的DDL (DROP COLUMN) が検出されました",
+          fix: "後方互換デプロイのため先にアプリ側のカラム参照を廃止し、人間承認済みの削除フェーズのみ `-- harness-allow: <5文字以上の理由>` を明記してください",
+        });
+      }
+      if (/\bTRUNCATE\b/i.test(stmtText)) {
+        hits.push({
+          msg: "データ全削除DDL (TRUNCATE) が検出されました",
+          fix: "マイグレーション内での TRUNCATE を避けてください（人間承認済みの場合のみ `-- harness-allow: <5文字以上の理由>` を明記）",
+        });
+      }
+      if (/^\s*ALTER\s+TABLE\b/i.test(stmtText)) {
+        let collapsed = stmtText;
+        while (/\([^()]*\)/.test(collapsed)) {
+          collapsed = collapsed.replace(/\([^()]*\)/g, "");
         }
-        const directive = checkAllowDirective(rawLines, [i]);
-        if (directive.invalidReason) {
-          violations.push({
-            msg: `${relFile}:${i + 1}: harness-allow の理由が不足しています`,
-            fix: "`// harness-allow: <5文字以上の具体的な理由>` を明記してください",
-          });
-        } else if (directive.allowed) {
-          allows.push({ stage: "e2e-hygiene", file: relFile, line: i + 1, reason: directive.reason });
-        } else {
-          violations.push({ msg: `${relFile}:${i + 1}: ${rule.msg}`, fix: rule.fix });
+        for (const clause of collapsed.split(",")) {
+          if (
+            /\bADD\s+(?:COLUMN\s+)?(?!(?:CONSTRAINT|PRIMARY|FOREIGN|UNIQUE|CHECK)\b)/i.test(clause) &&
+            /\bNOT\s+NULL\b/i.test(clause) &&
+            !/\b(?:DEFAULT|GENERATED|IDENTITY)\b/i.test(clause)
+          ) {
+            hits.push({
+              msg: "後方互換性のない NOT NULL カラム追加（DEFAULT 未指定）が検出されました",
+              fix: "既存行への適用失敗を防ぐため DEFAULT 値を付与するか、NULL許容で追加→バックフィル→NOT NULL制約付与の段階移行にしてください（空テーブル確定時のみ `-- harness-allow: <理由>` 可）",
+            });
+            break;
+          }
+        }
+      }
+
+      if (hits.length === 0) continue;
+      const rangeIndices = [];
+      for (let ln = startLine; ln <= endLine; ln++) rangeIndices.push(ln);
+      const directive = checkAllowDirective(rawLines, rangeIndices, "--|\\/\\/");
+
+      if (directive.invalidReason) {
+        violations.push({
+          msg: `${relFile}:${startLine + 1}: harness-allow の理由が不足しています`,
+          fix: "`-- harness-allow: <5文字以上の具体的な理由>` を明記してください",
+        });
+      } else if (directive.allowed) {
+        allows.push({ stage: "migration-safety", file: relFile, line: startLine + 1, reason: directive.reason });
+      } else {
+        for (const h of hits) {
+          violations.push({ msg: `${relFile}:${startLine + 1}: ${h.msg}`, fix: h.fix });
         }
       }
     }
@@ -1053,7 +1521,7 @@ function checkE2eHygiene(config) {
   return { violations, allows };
 }
 
-// --- Stage 7: custom (project-specific extensible checks) ---
+// --- Stage 10: custom (project-specific extensible checks) ---
 function checkCustom(config) {
   const checks = Array.isArray(config.customChecks) ? config.customChecks : [];
   if (checks.length === 0) {
@@ -1107,8 +1575,11 @@ function main() {
     deps: () => checkDeps(config),
     boundary: () => checkBoundary(config),
     sdd: () => checkSdd(config),
+    trace: () => checkTrace(config),
     "ui-catalog": () => checkUiCatalog(config),
+    "test-hygiene": () => checkTestHygiene(config),
     "e2e-hygiene": () => checkE2eHygiene(config),
+    "migration-safety": () => checkMigrationSafety(config),
     custom: () => checkCustom(config),
   };
 

@@ -7,10 +7,16 @@
 ## 1. 設計思想と適用範囲（Sweet Spot）
 
 - **フレームワーク非依存（JS/TS標準対応メタテンプレート）:** Next.js / Vite+React / Remix / SvelteKit / Astro / Nuxt 等の特定フレームワークへ固定せず、要件に応じて技術選定したうえで同一の品質ガードレール（軽量SDD・Vertical Slice境界・Web標準ファースト・実ブラウザE2E・単一ランナー検証）を適用します。標準ビルトイン検査（`deps`・`boundary`・`ui-catalog`・`e2e-hygiene`）は JS/TS エコシステムを標準対象とし、他言語やプロジェクト固有要件は `customChecks` で拡張します（ハーネス・検証ランナーは Node.js 20+、ローカルの `.githooks/pre-commit` は macOS / Linux / WSL / Git Bash 等の POSIX シェル環境を前提とします）。
-- **実証済みの適用規模:** 個人開発〜小規模フルスタック Web アプリ（目安 **〜8スライス程度**）で、2スライス目以降の立ち上がり速度・一貫性・不具合検出力が最も高く機能します。
-- **中規模化・拡張時の注意点:**
-  - **10スライス超:** ローカル単一ワーカーの全件E2E（`verify:full`）が線形に重くなるため、日常は `verify:task <slice>` を徹底し、CIではテストの並列化・シャーディングを検討してください。
-  - **未検証・高リスク領域:** 複雑な認証/認可（RBAC・マルチテナント）、外部課金/Webhook連携、破壊的DBマイグレーション、SVG/Canvas 等の高度ビジュアル表現では、事前設計と追加の結合・セキュリティ検証を組み合わせてください。
+- **小規模から業務中規模まで精度を落とさない5つの設計軸:**
+  AIの判断精度を落とす原因は「文章ルールの肥大化」「人間都合の深いフォルダ階層」「コードから読める一覧の二重管理」「都合のよいモックへの逃避」です。本テンプレートはフラットな Vertical Slice（`src/features/<slice>`）と短いコア規約を維持したまま、以下の機械的ガードで中規模（〜30スライス規模・並列AI開発）までスケールします。
+  1. **Fail-Closed な境界・業務リスク検査:** クライアントコードや `index.ts` から `server.ts` / `*.server.*` への漏洩遮断、スライス数増加時に階層を増やさず依存方向だけを縛れる `boundary.sliceDependencies`、および認可/テナント条件漏れ・破壊的DBマイグレーション等を落とす `customChecks`（`scripts/project-checks/*`）。
+  2. **モック逃避を防ぎ本物検証へ誘導する `test-hygiene`:** `*.test.*` での `.only()` / 理由なき `.skip()` に加え、安易なモジュールモック（`vi.mock` / `jest.mock` 等）を検知し、外部API境界スタブ以外のモック逃避を防いで「実DB・実API・実認可を通す高速結合テスト」を主戦場にします。
+  3. **人間のレビュー面（Review Surface）の自動分離と `trace`:** `verify-task.mjs --changed`（または `--review-surface`）と PR CI Summary が、変更を「人間が握るべき仕様（`SPEC.md` / `PRODUCT_SPEC.md`）・公開契約・DBマイグレーション・認可/例外（`harness-allow`）・仕様未変更の既存テスト書き換え」と「機械検証に委ねるスライス内部実装」に自動分離します。さらに中規模向けオプション `trace.enabled: true` を有効化すると、`SPEC.md` の受け入れ基準（`AC-01`...）とテストの双方向対応を機械保証します。
+  4. **「コードから分かる一覧」の手動二重管理の排除:** `docs/PRODUCT_SPEC.md` には画面一覧やスライス一覧を転記せず、コードから読めない「Why・データ不変条件・横断業務ルール（権限・状態遷移制約）」のみを記載します。
+  5. **並列AIエージェントで衝突しない非中央集権運用:** 日常のスライス追加・改修は `src/features/<slice>/` 内だけで完結し、中央ファイル（`PRODUCT_SPEC.md`・`README.md`）への毎回編集を不要にすることで、複数エージェントの並列実行時のマージ競合を防ぎます。
+- **中規模運用・高リスク領域の注意点:**
+  - **10スライス超:** ローカル単一ワーカーの全件E2E（`verify:full`）が線形に重くなるため、日常は高速な実DB結合テスト＋`verify:task <slice>`（または `--changed`）を徹底し、CIではE2Eの並列化・シャーディングを検討してください。
+  - **個別ガード推奨領域:** RBAC・マルチテナント分離、決済/Webhook連携（冪等性）、本番DBの非破壊マイグレーションでは、`scripts/project-checks/*`（`customChecks`）で書き忘れを機械的に落とす検査を併用してください。
 
 ---
 
@@ -18,23 +24,23 @@
 
 | パス | 役割 | 保護区分 | 初期化後の扱い |
 | :--- | :--- | :--- | :--- |
-| `BOOTSTRAP.md` | 初回ヒアリング・構成確定・スキャフォールディング手順 | 導入用 | 初期化完了時に削除 |
+| `BOOTSTRAP.md` | 初回ヒアリング・構成確定・スキャフォールディング標準要件（日常プロンプト肥大化防止のため初回専用手順を集約） | 導入用 | 初期化完了時に削除 |
 | `.ai-rules/00-core-immutable.md` | AI駆動開発コア規約（境界・検証マトリクス・Rule of Three・安全境界） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
-| `.ai-rules/10-project-config.md` | プロジェクト固有設定（スタック・2口Public API・検証コマンド・UIガードレール） | **Project Config**（合意のうえ更新可） | 構成変更時に更新 → `AGENTS.md` 同期 |
+| `.ai-rules/10-project-config.md` | プロジェクト固有設定（スタック・2口Public API・検証コマンド・UI/認可ガードレール） | **Project Config**（合意のうえ更新可） | 構成変更時に更新 → `AGENTS.md` 同期 |
 | `.ai-rules/20-project-mutable.md` | AI自律学習メモ（上限50行） | **Mutable** | 知見獲得時にAI更新 → `AGENTS.md` 同期 |
 | `AGENTS.md` | `.ai-rules/{00,10,20}` から自動生成されるAI向け規範 | 自動生成物 | `node scripts/sync-ai-rules.mjs` で同期 |
-| `docs/PRODUCT_SPEC.md` | プロダクト全体地図（画面・データモデル・スライス一覧） | アプリ仕様 | 機能追加時に更新 |
-| `docs/AI_DEV_PLAYBOOK.md` | AIの標準実行手順（Phase 1〜6）・スキャフォールディング要件・報告形式 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `docs/PRODUCT_SPEC.md` | プロダクトの Why・中核データ不変条件・横断業務ルール（一覧の二重管理なし） | アプリ仕様 | 横断制約変更時のみ更新 |
+| `docs/AI_DEV_PLAYBOOK.md` | 日常開発の標準実行手順（Phase 1〜6）・SPECテンプレ・報告形式 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `docs/TEMPLATE_GUIDE.md` | 本ファイル（テンプレートの思想・ハーネス限界・保守手順） | テンプレートガイド | 必要時に参照（不要ならアプリ側で削除可） |
-| `harness.config.json` | パスエイリアス（`aliasPrefix`・複数対応 `aliases`）・境界（`publicApiFiles`・`sharedUiForbiddenDirs`）・SDD（`e2eExemptSlices`）・`customChecks`・`verify` 定義 | **Project Config**（合意のうえ更新可） | 構成変更・ハーネス洗練時に更新 |
-| `scripts/project-checks/*` | 現場固有のカスタムハーネススクリプト（`customChecks` から実行） | **Project Config**（合意のうえ追加・更新可） | 開発の中で継続的に追加・洗練 |
-| `scripts/check-harness.mjs` | 7ステージ軽量ハーネス検証（基本6ステージ＋現場拡張 `custom`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `harness.config.json` | パスエイリアス・境界（サーバー分離・`sliceDependencies`）・SDD・`trace`・`testHygiene`・`migrationSafety`・`customChecks`・`verify` 定義 | **Project Config**（合意のうえ更新可） | 構成変更・段階拡張時に更新 |
+| `scripts/project-checks/*` | 現場固有の Fail-Closed 検査スクリプト（認可・テナント等、`customChecks` から実行） | **Project Config**（合意のうえ追加・更新可） | 開発の中で継続的に追加・洗練 |
+| `scripts/check-harness.mjs` | 10ステージ軽量ハーネス検証（基本8ステージ＋選択有効 `trace`＋現場拡張 `custom`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/check-harness.test.mjs` | ハーネス・同期・検証ランナーのゼロ依存自己テスト（`node --test`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/sync-ai-rules.mjs` | `.ai-rules/` → `AGENTS.md` 同期＆未初期化・プレースホルダ検知 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
-| `scripts/verify-task.mjs` | `harness.config.json` の `verify.task` を単一Nodeプロセスで直列実行（`<slice>` / `--changed` 自動判定対応） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `scripts/verify-task.mjs` | `harness.config.json` の `verify.task` を単一Nodeプロセスで直列実行（`<slice>` / `--changed` / `--review-surface` 対応） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/verify-full.mjs` | `harness.config.json` の `verify.full` を単一Nodeプロセスで直列実行 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `.githooks/pre-commit` | Core Rules ロック・Project Config 変更通知・未ステージ設定/仕様ブロック＆作業ツリー警告・`check-harness.mjs` 実行 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
-| `.github/workflows/ci.yml` | シークレットスキャン（`gitleaks`）＋ハーネス自己テスト＋ `check:harness` ＋ PR時 Core Rules 変更保護（`allow-core-edit` ラベル時のみ許可）＆ Project Config 変更サマリー通知＋ `verify:full` CI | **Project Config**（合意のうえ更新可） | 構成変更時に更新 |
+| `.github/workflows/ci.yml` | シークレットスキャン（`gitleaks`）＋ハーネス自己テスト＋ `check:harness` ＋ PR時 Core Rules 変更保護＆ Human Review Surface 自動分類サマリー＋ `verify:full` CI | **Project Config**（合意のうえ更新可） | 構成変更時に更新 |
 | `.github/CODEOWNERS` | Core Rules・CI ワークフロー・Project Config の人間レビュー必須化用ひな形（初期状態はコメントアウト） | 任意設定 | 利用時にハンドル置換＆コメント解除（不要なら放置・削除可） |
 | `README.md` | テンプレート最小案内（初期化時にアプリ説明書へ全面書き換え） | アプリ説明書 | アプリ説明書として継続更新 |
 
@@ -45,11 +51,14 @@
 ### 機械検証する項目（`scripts/check-harness.mjs`）
 1. **`rules`:** 未初期化マーカー・プレースホルダ残存、`BOOTSTRAP.md` 残存、`20-project-mutable.md` 行数上限、`AGENTS.md` 同期一致
 2. **`deps`:** JSON 依存マニフェスト（`package.json` 等）のプレリリース版混入（`deps.manifest` が `null` または非JSONマニフェスト時は標準検査をスキップし、必要時は `customChecks` で検証）
-3. **`boundary`:** 禁止領域参照、共有層→スライス/アプリ逆依存、スライス→アプリ合成層（`appDir`）逆依存、共有UI→共有ドメインおよび `boundary.sharedUiForbiddenDirs`（`shared/db` 等の非UI共有領域）依存、別スライス内部実装参照（`publicApiFiles` 配列による複数公開口対応）、Public API 経由のスライス間循環依存
-4. **`sdd`:** 各スライスの `SPEC.md` 存在・行数上限、`docs/PRODUCT_SPEC.md` 記載漏れ、単体/結合テスト存在、E2Eテスト存在（`sdd.e2eExemptSlices` でUIなしスライスのみ除外可）
-5. **`ui-catalog`:** 共有UIディレクトリ配下の部品が共有UIカタログから再エクスポートされているか
-6. **`e2e-hygiene`:** `.only()` 禁止、理由なき `.skip()` / `.fixme()` / 固定時間待機（`waitForTimeout` / `setTimeout` sleep）禁止、および `harness-allow` 件数・理由のサマリー出力
-7. **`custom`（現場拡張スロット）:** `harness.config.json` の `customChecks`（例：`[{ "name": "auth-guard", "cmd": "node scripts/project-checks/auth-guard.mjs" }]`）を順次実行。コアの保護を緩めることなく、現場固有の規約（クライアントから `server.ts` への誤参照禁止、純粋ドメイン層から DB/HTTP への依存禁止など）や再発した罠を機械検証へ昇格できる。
+3. **`boundary`:** 禁止領域参照、共有層→スライス/アプリ逆依存、スライス→アプリ合成層（`appDir`）逆依存、共有UI→共有ドメインおよび `boundary.sharedUiForbiddenDirs` 依存、**クライアント側（`"use client"`・`*.client.*`・クライアント公開口 `index.ts`・共有UI）からサーバー専用モジュール（`server.ts` / `*.server.*` / `boundary.serverOnlyDirs`）への参照禁止**、別スライス内部実装参照（`publicApiFiles` 配列対応）、任意設定 `boundary.sliceDependencies` によるフラットなスライス間依存ホワイトリスト、Public API 経由のスライス間循環依存
+4. **`sdd`:** `docs/PRODUCT_SPEC.md` 存在・非空、各スライスの `SPEC.md` 存在・行数上限、単体/結合テスト存在、E2Eテスト存在（`sdd.e2eExemptSlices` でUIなしスライスのみ除外可。並列競合防止のため `PRODUCT_SPEC.md` へのスライス名列挙は要求しない）
+5. **`trace`（`trace: true` または `trace.enabled: true` 時のみ実行）:** 各スライス `SPEC.md` の受け入れ基準（`AC-01`...）とスライス内テスト（実DB結合・単体・E2E）の1対1双方向網羅、仕様に存在しない孤児ID参照の禁止、トレース対象テストでの `.skip` / `.todo` / `.fixme` 禁止
+6. **`ui-catalog`:** 共有UIディレクトリ配下の部品が共有UIカタログから再エクスポートされているか
+7. **`test-hygiene`:** 単体/結合テスト（`*.test.*` / `*.spec.*`）での `.only()` 禁止、理由なき `.skip()` / `.fixme()` / `.todo()` 禁止、および**安易なモジュールモック（`vi.mock` / `jest.mock` 等）の禁止**（外部API通信境界スタブのみ `// harness-allow: <5文字以上の理由>` で許可し一覧可視化）
+8. **`e2e-hygiene`:** `.only()` 禁止、理由なき `.skip()` / `.fixme()` / 固定時間待機（`waitForTimeout` / `setTimeout` sleep）禁止、および `harness-allow` 件数・理由のサマリー出力
+9. **`migration-safety`:** マイグレーションSQL（`migrations/`・`prisma/migrations/`・`drizzle/` 等、未作成時は自動 `[SKIP]`）における破壊的DDL（`DROP TABLE`・`DROP COLUMN`・`TRUNCATE`）および後方互換性のない `ALTER TABLE ... ADD COLUMN ... NOT NULL`（`DEFAULT` 未指定）を Fail-Closed でブロック（二段階移行の最終削除フェーズ等の人間承認済み例外のみ `-- harness-allow: <5文字以上の理由>` で許可し一覧可視化）
+10. **`custom`（現場拡張 Fail-Closed スロット）:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。認可ラッパー未適用・テナントID条件漏れなどの業務固有リスクを、文章ルールを増やさず機械検証で確実にブロックできる。
 
 ### 現場でハーネスを洗練させる進化サイクル
 1. **初回遭遇の罠・回避策:** タスク完了時（Phase 6）に AI が `.ai-rules/20-project-mutable.md` へ自動記録する。
@@ -73,11 +82,15 @@
 パッケージマネージャの多重ネスト（`pnpm run A && pnpm run B`）によるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。ステップ定義に `"skipIfE2eExempt": true` を指定すると（標準の `e2e-slice` ステップで有効）、`sdd.e2eExemptSlices` に登録された UI なしスライスの E2E 実行を自動でスキップします。各ステップは Node.js の `shell: true`（Windows では `cmd.exe`）経由で実行されるため、クロスプラットフォーム互換性を保つ場合は `NODE_ENV=test ...` 等の POSIX 固有構文を避け、`cross-env` や Node スクリプト・CLI フラグを使用してください。
 
 ```bash
-# 変更差分から自動判定（共有領域・認証関連パス・ロックファイル・主要ルート設定・scripts/project-checks/・verify.fullTriggerPaths〔ファイルまたはディレクトリの前方一致パス指定・glob非対応〕変更時は自動で verify:full へ昇格）
+# 変更差分から自動判定（共有領域・認証・DBスキーマ/マイグレーション・.ai-rules・主要設定・verify.fullTriggerPaths 変更時は自動で verify:full へ昇格。スライス変更時はそのスライスを import している依存元スライスも自動追加）
 node scripts/verify-task.mjs --changed
 
 # 特定ブランチ差分を含めて自動判定（PR前など）
 node scripts/verify-task.mjs --changed --base=main
+
+# 人間がレビューすべき変更面（仕様・公開契約/DB変更・認可/設定・仕様未変更の既存テスト書き換え）のみを分類表示
+node scripts/verify-task.mjs --review-surface
+node scripts/verify-task.mjs --review-surface --base=main
 
 # スライス指定実行（{slice} プレースホルダを置換）
 node scripts/verify-task.mjs <slice>
@@ -163,6 +176,38 @@ node scripts/verify-task.mjs --changed --dry-run
       { "name": "modern-web", "cmd": null }
     ]
   }
+}
+```
+
+### 参考：中規模開発向けの強化設定例（フラット構成のまま Fail-Closed 拡張）
+
+フォルダ階層を増やさずフラットな `src/features/<slice>` を維持したまま、スライス間依存のホワイトリスト（`sliceDependencies`）、仕様⇔テスト双方向トレース（`trace`）、および業務リスクを塞ぐ `customChecks` を有効化する構成例です。
+
+```json
+{
+  "boundary": {
+    "sliceDir": "src/features",
+    "publicApiFiles": ["index.ts", "server.ts"],
+    "serverOnlyDirs": ["src/shared/db"],
+    "sliceDependencies": {
+      "checkout": ["cart", "pricing"],
+      "cart": [],
+      "pricing": []
+    },
+    "sharedDir": "src/shared",
+    "sharedUiDir": "src/shared/ui",
+    "sharedDomainDir": "src/shared/domain",
+    "sharedUiForbiddenDirs": ["src/shared/db"],
+    "appDir": "src/app",
+    "forbiddenTargets": ["_archive"]
+  },
+  "trace": {
+    "enabled": true
+  },
+  "customChecks": [
+    { "name": "auth-guard", "cmd": "node scripts/project-checks/auth-guard.mjs" },
+    { "name": "tenant-filter-guard", "cmd": "node scripts/project-checks/tenant-filter-guard.mjs" }
+  ]
 }
 ```
 
