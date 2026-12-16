@@ -28,7 +28,7 @@
 | `.ai-rules/20-project-mutable.md` | AI自律学習メモ（上限50行） | **Mutable** | 知見獲得時にAI更新 → `AGENTS.md` 同期 |
 | `AGENTS.md` | `.ai-rules/{00,10,20}` から自動生成されるAI向け規範 | 自動生成物 | `node scripts/sync-ai-rules.mjs` で同期 |
 | `docs/PRODUCT_SPEC.md` | プロダクトの Why・中核データ不変条件・横断業務ルール | アプリ仕様 | 横断制約変更時のみ更新 |
-| `DESIGN.md` | UI のトーン・カラー役割・余白リズム・Do/Don't（AI Slop 防止、目安30〜50行） | アプリデザイン規範 | デザイン方針変更時に更新 |
+| `DESIGN.md` | UI の視覚言語 7 セクション（トーン・カラー役割・タイポ＆余白・奥行き・主要コンポーネント・レスポンシブ・Do/Don't、目安50〜80行） | アプリデザイン規範 | デザイン方針変更時に更新 |
 | `docs/AI_DEV_PLAYBOOK.md` | 日常開発の標準実行手順（Phase 1〜6）・SPECテンプレ・報告形式 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `docs/TEMPLATE_GUIDE.md` | 本ファイル（テンプレートの思想・ハーネス仕様・保守手順） | テンプレートガイド | 必要時に参照（不要ならアプリ側で削除可） |
 | `harness.config.json` | 境界ディレクトリ・SDD・`trace`・`e2eHygiene`・`migrationSafety`・`customChecks`・`verify` 定義 | **Project Config**（合意のうえ更新可） | 構成変更・段階拡張時に更新 |

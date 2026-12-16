@@ -21,7 +21,7 @@
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
   - ディレクトリ・境界・言語ネイティブ強制機構（スライス配置先、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ。境界分離や静的品質は正規表現スクリプトを増やさず**言語ネイティブ機構**を第一選択とする：例として Rust なら Cargo Workspace のクレート分離＋`clippy -D warnings`、TypeScript なら ESLint `boundaries`/`no-restricted-imports`＋`server-only`＋型チェック）
   - 認可・テナント境界ガード（単一ユーザー／認証なしアプリでは `該当なし`。RBAC・認証必須・マルチテナントの業務アプリでは「サーバー入口での認可/テナントコンテキスト強制ラッパー」と、未適用ハンドラや `tenantId` 条件漏れを機械検知する言語ネイティブ検査または `scripts/project-checks/*`〔`customChecks`〕を初期構築対象に含める）
-  - Web標準・デザイン・UIガードレール（`DESIGN.md` のトーン・カラー役割・余白リズム・Do/Don't、Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、Web標準ガイド／監査ツール〔推奨デフォルト: `modern-web-guidance`・`audit:modern-web`、閉域・不要時は `該当なし` / `null`〕、可視コントロールの生HTML要素禁止・トークン強制 Linter または `project-checks`〔`<input type="hidden">` 等の非可視要素は除外〕、外部アセット／CDN 許可ポリシー〔本番CSP・サプライチェーン方針に合わせ「外部CDN禁止・ローカル同梱のみ」等を明記〕）
+  - Web標準・デザイン・UIガードレール（`DESIGN.md` のデザイン方針〔特段の指定がなければアプリの性格に合う方向性（業務管理/SaaS 向けの明快な白ベース階層・高密度ツール向けの1px境界線・読み物/ナレッジ向けのエディトリアル等）を1案提案して確定。ユーザーが既存の `DESIGN.md` リファレンスを指定・配置した場合は構造とリズムを活かしつつブランド模倣にならないよう色・文言を自アプリ向けに調整して採用〕、Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、Web標準ガイド／監査ツール〔推奨デフォルト: `modern-web-guidance`・`audit:modern-web`、閉域・不要時は `該当なし` / `null`〕、可視コントロールの生HTML要素禁止・トークン強制 Linter または `project-checks`〔`<input type="hidden">` 等の非可視要素は除外〕、外部アセット／CDN 許可ポリシー〔本番CSP・サプライチェーン方針に合わせ「外部CDN禁止・ローカル同梱のみ」等を明記〕）
   - テスト・E2E構成（単体/実DB結合・実ブラウザE2Eツール、`sdd.unitTestRegex`〔例: TS は `\\.(test|spec)\\.(ts|tsx|js|jsx)$`、Rust は `_test\\.rs$`、Go は `_test\\.go$`〕、E2E共通監視ヘルパー、`sdd.e2eExemptSlices`、仕様⇔テストID双方向トレース `trace.enabled`〔複雑な業務ルール・中規模開発では `true` 推奨、軽量小規模では `false`〕、テスト用DB分離／並列度）
   - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む。クロスプラットフォーム互換性のため `FOO=1 cmd` 等の POSIX 固有構文は避ける〕、共有層・認証・主要マニフェスト/設定ファイル以外に追加で `verify:full` へ昇格させる `verify.fullTriggerPaths`〔ファイルまたはディレクトリの前方一致パス指定・glob非対応〕）
   - CI設定・エージェント入口（Nodeバージョン・対象言語ツールチェーン、マニフェスト、インストール・E2Eブラウザ導入・`verify:full`・失敗時アーティファクト、`AGENTS.md` を自動読み込みしないエージェント使用時の入口ファイル〔例: `CLAUDE.md`〕要否）
@@ -34,7 +34,7 @@
 2. **`harness.config.json`:** `"_initRequired": true` を削除し、全 `{{...}}` を確定値へ置換する（`boundary`・`sdd.unitTestRegex`・`sdd.e2eExemptSlices`・`verify.fullTriggerPaths`・`verify.task`・`verify.full` を含む。不要ステップは `null`）。
 3. **`.github/workflows/ci.yml`:** `# INIT_REQUIRED` を削除し、全 `{{...}}` を確定値へ置換する。
 4. **`docs/PRODUCT_SPEC.md`:** `<!-- INIT_REQUIRED -->` と全 `{{...}}` をアプリ概要で埋める（技術規約は書かない）。
-5. **`DESIGN.md`:** `<!-- INIT_REQUIRED -->` と全 `{{...}}` をデザイン方針（トーン・カラー役割・余白・Do/Don't）で埋める（UIを持たない純粋APIアプリ時は「UIなし・対象外」と明記）。
+5. **`DESIGN.md`:** まだ `<!-- INIT_REQUIRED -->` が残っている場合は全 `{{...}}` を確定したデザイン方針（7セクション：トーン・カラー役割・タイポ＆余白・奥行き・主要コンポーネント・レスポンシブ・Do/Don't）で埋める（ユーザーが持ち込んだ `DESIGN.md` が既にある場合は上書き破壊せず自アプリ向け調整のみ行い、UIを持たない純粋APIアプリ時は「UIなし・対象外」と明記）。
 6. **`README.md`:** まだ `<!-- INIT_REQUIRED -->` が残っている場合のみ、テンプレート案内を削除して開発対象アプリ向けの説明書初版（アプリ概要・技術スタック・起動/検証コマンド）へ書き換える（ローカル絶対パス `file://` 等は書かない）。
 
 続けて基盤初期化を順に実行する：
