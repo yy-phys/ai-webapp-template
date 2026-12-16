@@ -13,14 +13,10 @@
     "specFileName": "SPEC.md",
     "maxSpecLines": 50,
     "unitTestRegex": "{{UNIT_TEST_REGEX}}",
-    "e2eTestRegex": "\\.e2e\\.(ts|tsx|js|jsx)$",
+    "e2eTestRegex": "{{E2E_TEST_REGEX}}",
     "requireUnitTest": true,
     "requireE2eTest": true,
     "e2eExemptSlices": []
-  },
-  "e2eHygiene": {
-    "dirs": ["{{SLICE_DIR}}", "{{CROSS_E2E_DIR}}"],
-    "fileRegex": "\\.e2e\\.(ts|tsx|js|jsx)$"
   },
   "customChecks": [],
   "verify": {

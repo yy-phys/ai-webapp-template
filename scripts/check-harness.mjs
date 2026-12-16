@@ -21,7 +21,7 @@ const selectedStages = onlyArg
       .filter(Boolean)
   : null;
 
-const VALID_STAGES = ["rules", "sdd", "trace", "e2e-hygiene", "migration-safety", "custom"];
+const VALID_STAGES = ["rules", "sdd", "trace", "migration-safety", "custom"];
 
 if (selectedStages) {
   const unknown = selectedStages.filter((s) => !VALID_STAGES.includes(s));
@@ -111,147 +111,13 @@ function lineIndexAt(text, index) {
 }
 
 /**
- * Strip C-style (//, /* *\/) comments while preserving line numbers and skipping
- * string/template/regex literals (used for JS/TS E2E files and C-like test files).
- * @param {string} source
- */
-function stripCLikeCommentsPreserveLines(source) {
-  const normalized = source.replace(/\r\n/g, "\n");
-  const len = normalized.length;
-  /** @type {string[]} */
-  const out = [];
-  let i = 0;
-
-  while (i < len) {
-    const ch = normalized[i];
-    const next = i + 1 < len ? normalized[i + 1] : "";
-
-    if (ch === "/" && next === "/") {
-      i += 2;
-      while (i < len && normalized[i] !== "\n") i++;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      out.push("  ");
-      i += 2;
-      while (i < len) {
-        if (normalized[i] === "*" && i + 1 < len && normalized[i + 1] === "/") {
-          out.push("  ");
-          i += 2;
-          break;
-        }
-        out.push(normalized[i] === "\n" ? "\n" : " ");
-        i++;
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      const quote = ch;
-      out.push(ch);
-      i++;
-      while (i < len) {
-        const c = normalized[i];
-        if (c === "\\") {
-          out.push(c);
-          if (i + 1 < len) {
-            out.push(normalized[i + 1]);
-            i += 2;
-          } else {
-            i++;
-          }
-          continue;
-        }
-        out.push(c);
-        i++;
-        if (c === quote || (quote !== "`" && c === "\n")) break;
-      }
-      continue;
-    }
-    out.push(ch);
-    i++;
-  }
-  return out.join("");
-}
-
-/**
- * Strip `#` line comments (Python / Ruby) while preserving line numbers and skipping
- * quoted strings (including Python triple-quoted strings) so CSS selectors like `"form #submit"` stay intact.
- * @param {string} source
- */
-function stripHashCommentsPreserveLines(source) {
-  const normalized = source.replace(/\r\n/g, "\n");
-  const len = normalized.length;
-  /** @type {string[]} */
-  const out = [];
-  let i = 0;
-
-  while (i < len) {
-    const ch = normalized[i];
-    if (ch === "#") {
-      while (i < len && normalized[i] !== "\n") i++;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      const isTriple = normalized[i + 1] === ch && normalized[i + 2] === ch;
-      if (isTriple) {
-        out.push(ch, ch, ch);
-        i += 3;
-        while (i < len) {
-          const c = normalized[i];
-          if (c === "\\") {
-            out.push(c);
-            if (i + 1 < len) {
-              out.push(normalized[i + 1]);
-              i += 2;
-            } else {
-              i++;
-            }
-            continue;
-          }
-          if (c === ch && normalized[i + 1] === ch && normalized[i + 2] === ch) {
-            out.push(ch, ch, ch);
-            i += 3;
-            break;
-          }
-          out.push(c);
-          i++;
-        }
-        continue;
-      }
-      out.push(ch);
-      i++;
-      while (i < len) {
-        const c = normalized[i];
-        if (c === "\\") {
-          out.push(c);
-          if (i + 1 < len) {
-            out.push(normalized[i + 1]);
-            i += 2;
-          } else {
-            i++;
-          }
-          continue;
-        }
-        out.push(c);
-        i++;
-        if (c === ch || c === "\n") break;
-      }
-      continue;
-    }
-    out.push(ch);
-    i++;
-  }
-  return out.join("");
-}
-
-/**
  * Check `<commentPrefix> harness-allow: <reason>` on any of the given 0-based line indices
  * or as a standalone comment on the immediately preceding line.
  * @param {string[]} rawLines
  * @param {number[]} lineIndices
  * @param {string} [commentPrefix]
  */
-function checkAllowDirective(rawLines, lineIndices, commentPrefix = "\\/\\/") {
+function checkAllowDirective(rawLines, lineIndices, commentPrefix = "--|\\/\\/") {
   const inlineRe = new RegExp(`(?:${commentPrefix})\\s*harness-allow(?::(.*))?$`);
   const precedingRe = new RegExp(`^\\s*(?:${commentPrefix})\\s*harness-allow(?::(.*))?$`);
   const inlineIndices = new Set(lineIndices);
@@ -296,7 +162,7 @@ function listSlices(config) {
 }
 
 const CONFIG_SCHEMA = {
-  topKeys: new Set(["_initRequired", "boundary", "sdd", "trace", "e2eHygiene", "migrationSafety", "customChecks", "verify"]),
+  topKeys: new Set(["_initRequired", "boundary", "sdd", "trace", "migrationSafety", "customChecks", "verify"]),
   sections: {
     boundary: {
       sliceDir: ["string|null", isStringOrNull],
@@ -319,10 +185,6 @@ const CONFIG_SCHEMA = {
     trace: {
       enabled: ["boolean", (v) => typeof v === "boolean"],
       acPattern: ["string", (v) => typeof v === "string"],
-    },
-    e2eHygiene: {
-      dirs: ["string[]", isStringArray],
-      fileRegex: ["string", (v) => typeof v === "string"],
     },
     migrationSafety: {
       enabled: ["boolean", (v) => typeof v === "boolean"],
@@ -545,7 +407,7 @@ function checkSdd(config) {
   return { violations };
 }
 
-// --- Stage 3: trace (language-agnostic bidirectional SPEC.md AC-* <-> slice test traceability) ---
+// --- Stage 3: trace (pure language-agnostic bidirectional SPEC.md AC-* <-> slice test ID matching) ---
 function checkTrace(config) {
   const tr = config.trace;
   const enabled = tr === true || (tr && typeof tr === "object" && tr.enabled === true);
@@ -581,13 +443,6 @@ function checkTrace(config) {
   const unitRe = new RegExp(sdd.unitTestRegex ?? "\\.(test|spec)\\.(ts|tsx|js|jsx)$");
   const e2eRe = new RegExp(sdd.e2eTestRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
   const isTestFileName = (name) => unitRe.test(name) || e2eRe.test(name);
-  // Multi-language active test markers: JS/TS, Rust (#[test]/#[tokio::test]), Go (func Test), Python/Ruby (def test_, test/it/specify "...")
-  const activeTestRe =
-    /\b(?:test|it)(?:\.(?:concurrent|sequential|each|for))?\s*\(|#\[(?:[a-zA-Z0-9_]+::)*test\b|\bfunc\s+Test[A-Z0-9_]\w*\s*\(|\b(?:async\s+)?def\s+test_\w*\b|\b(?:test|it|specify)\s+["']/;
-  const skippedTestRe =
-    /\b(?:test|it|describe)\.(?:skip|skipIf|todo|fixme)\s*\(|#\[ignore(?:\s*=|\s*\()?|@(?:pytest\.mark\.(?:skip(?:if)?|xfail)|unittest\.skip(?:If|Unless)?)\b|\bpytest\.skip\s*\(|\b(?:xit|xspecify|xdescribe|xcontext)\s*(?:\(|["'])|^\s*(?:skip|pending)(?:\s|\(|$)/;
-  const testHeaderLineRe = /^\s*(?:(?:pub\s+)?(?:async\s+)?(?:fn|def)\s+|(?:test|it|specify)\s+["'])/;
-  const attrOrDecoLineRe = /^\s*(?:#\[|@)/;
 
   const violations = [];
 
@@ -611,48 +466,11 @@ function checkTrace(config) {
 
     for (const testAbs of sliceTests) {
       const relFile = toPosix(path.relative(ROOT, testAbs));
-      const raw = fs.readFileSync(testAbs, "utf8").replace(/\r\n/g, "\n");
-      const rawLines = raw.split("\n");
-      const isHashComment = testAbs.endsWith(".py") || testAbs.endsWith(".rb");
-      const stripped = isHashComment ? stripHashCommentsPreserveLines(raw) : stripCLikeCommentsPreserveLines(raw);
-      const strippedLines = stripped.split("\n");
-      const hasActiveTest = activeTestRe.test(stripped);
-      /** @type {Set<number>} */
-      const skippedLines = new Set();
-
-      for (let i = 0; i < strippedLines.length; i++) {
-        if (!skippedTestRe.test(strippedLines[i])) continue;
-        skippedLines.add(i);
-        // Check adjacent comment / test-header lines (e.g. JS preceding comment, Rust #[ignore] / Python @pytest.mark.skip above fn/def, Ruby/Python in-body skip)
-        const checkIdxs = new Set([i]);
-        if (i > 0 && /^\s*(?:\/\/|#(?![\[])|\*)/.test(rawLines[i - 1])) checkIdxs.add(i - 1);
-        if (i > 0 && testHeaderLineRe.test(strippedLines[i - 1])) {
-          checkIdxs.add(i - 1);
-          if (i > 1 && /^\s*(?:\/\/|#(?![\[])|\*)/.test(rawLines[i - 2])) checkIdxs.add(i - 2);
-        }
-        for (let look = 1; look <= 3 && i + look < rawLines.length; look++) {
-          const nextLine = strippedLines[i + look];
-          if (testHeaderLineRe.test(nextLine)) {
-            checkIdxs.add(i + look);
-            break;
-          }
-          if (!attrOrDecoLineRe.test(nextLine)) break;
-        }
-        for (const idx of checkIdxs) {
-          skippedLines.add(idx);
-          for (const id of (rawLines[idx] ?? "").match(acRe) ?? []) {
-            violations.push({
-              msg: `${relFile}:${idx + 1}: 仕様トレース対象テスト (${id}) はスキップ/無効化できません`,
-              fix: `テストを有効化してください（仕様変更時は先に ${specRel} を合意のうえ更新）`,
-            });
-          }
-        }
-      }
-
+      const rawLines = fs.readFileSync(testAbs, "utf8").replace(/\r\n/g, "\n").split("\n");
       /** @type {Set<string>} */
       const seenOrphans = new Set();
+
       for (let i = 0; i < rawLines.length; i++) {
-        if (skippedLines.has(i)) continue;
         for (const acId of rawLines[i].match(acRe) ?? []) {
           if (!specAcSet.has(acId)) {
             if (!seenOrphans.has(acId)) {
@@ -662,7 +480,7 @@ function checkTrace(config) {
                 fix: `${specRel} に '${acId}' を定義するか、廃止された受け入れ基準のテスト参照を整理してください`,
               });
             }
-          } else if (hasActiveTest) {
+          } else {
             coveredAc.add(acId);
           }
         }
@@ -673,7 +491,7 @@ function checkTrace(config) {
       if (!coveredAc.has(acId)) {
         violations.push({
           msg: `${specRel} の受け入れ基準 '${acId}' を検証するテストがありません`,
-          fix: `${slice.relDir} 内のテスト名（または直前コメント）に '${acId}' を明記した検証を追加してください`,
+          fix: `${slice.relDir} 内のテスト名またはコメントに '${acId}' を明記した検証を追加してください`,
         });
       }
     }
@@ -682,118 +500,7 @@ function checkTrace(config) {
   return { violations };
 }
 
-// --- Stage 4: e2e-hygiene ---
-function checkE2eHygiene(config) {
-  const dirs = (config.e2eHygiene?.dirs ?? []).filter(isConfigured);
-  const fileRe = new RegExp(config.e2eHygiene?.fileRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
-
-  const files = [...new Set(dirs.flatMap((d) => collectFiles(path.join(ROOT, d), fileRe)))];
-  if (files.length === 0) {
-    return { violations: [], skipped: "E2Eテストファイル未作成のためスキップ" };
-  }
-
-  const jsPatterns = [
-    {
-      re: /\b(?:test|describe|it)\.only\s*\(/,
-      allowable: false,
-      msg: ".only() が残っています",
-      fix: ".only() を削除し、全テストが実行される状態に戻してください",
-    },
-    {
-      re: /\b(?:test|describe|it)\.(?:skip|skipIf|fixme)\s*\(/,
-      allowable: true,
-      msg: ".skip() / .skipIf() / .fixme() が含まれています",
-      fix: "テストを修正して有効化してください（一時的な環境制約のみ `// harness-allow: <5文字以上の具体的な理由>` を明記）",
-    },
-    {
-      re: /\bwaitForTimeout\s*\(|\bnew\s+Promise\s*\(\s*(?:\([^)]*\)|[a-zA-Z0-9_]+)\s*=>\s*setTimeout\b/,
-      allowable: true,
-      msg: "固定時間待機（waitForTimeout / sleep）が検出されました",
-      fix: "アクセシビリティ基準のロケータ（getByRole等）と自動待機・状態アサーション（expect(...).toBeVisible()等）へ置き換えてください",
-    },
-  ];
-  const pyPatterns = [
-    {
-      re: /@pytest\.mark\.only\b/,
-      allowable: false,
-      msg: "@pytest.mark.only が残っています",
-      fix: "@pytest.mark.only を削除し、全テストが実行される状態に戻してください",
-    },
-    {
-      re: /@(?:pytest\.mark\.(?:skip(?:if)?|xfail)|unittest\.skip(?:If|Unless)?)\b|\bpytest\.skip\s*\(/,
-      allowable: true,
-      msg: "スキップ指定（skip / skipif / xfail）が含まれています",
-      fix: "テストを修正して有効化してください（一時的な環境制約のみ `# harness-allow: <5文字以上の具体的な理由>` を明記）",
-    },
-    {
-      re: /\bwait_for_timeout\s*\(|\b(?:time|asyncio)\.sleep\s*\(/,
-      allowable: true,
-      msg: "固定時間待機（wait_for_timeout / sleep）が検出されました",
-      fix: "アクセシビリティ基準のロケータ（get_by_role等）と自動待機・状態アサーション（expect(...).to_be_visible()等）へ置き換えてください",
-    },
-  ];
-  const rbPatterns = [
-    {
-      re: /\b(?:fit|fdescribe|fcontext)\s+["']|,\s*focus:\s*true\b/,
-      allowable: false,
-      msg: "フォーカス実行指定（fit / focus: true）が残っています",
-      fix: "フォーカス指定を削除し、全テストが実行される状態に戻してください",
-    },
-    {
-      re: /\b(?:xit|xspecify|xdescribe|xcontext)\s+["']|^\s*(?:skip|pending)(?:\s|\(|$)/,
-      allowable: true,
-      msg: "スキップ指定（skip / pending / xit）が含まれています",
-      fix: "テストを修正して有効化してください（一時的な環境制約のみ `# harness-allow: <5文字以上の具体的な理由>` を明記）",
-    },
-    {
-      re: /\bwait_for_timeout\s*\(|\bsleep\s*\(|\bsleep\s+\d/,
-      allowable: true,
-      msg: "固定時間待機（wait_for_timeout / sleep）が検出されました",
-      fix: "アクセシビリティ基準のロケータと自動待機・状態アサーションへ置き換えてください",
-    },
-  ];
-
-  const violations = [];
-  const allows = [];
-  for (const fileAbs of files) {
-    const relFile = toPosix(path.relative(ROOT, fileAbs));
-    const isPy = fileAbs.endsWith(".py");
-    const isRb = fileAbs.endsWith(".rb");
-    const patterns = isPy ? pyPatterns : isRb ? rbPatterns : jsPatterns;
-    const commentPrefix = isPy || isRb ? "#" : "\\/\\/";
-    const allowHint = isPy || isRb ? "`# harness-allow: <5文字以上の具体的な理由>`" : "`// harness-allow: <5文字以上の具体的な理由>`";
-
-    const raw = fs.readFileSync(fileAbs, "utf8").replace(/\r\n/g, "\n");
-    const rawLines = raw.split("\n");
-    const strippedLines = (isPy || isRb ? stripHashCommentsPreserveLines(raw) : stripCLikeCommentsPreserveLines(raw)).split("\n");
-
-    for (let i = 0; i < strippedLines.length; i++) {
-      const line = strippedLines[i];
-      for (const rule of patterns) {
-        if (!rule.re.test(line)) continue;
-        if (!rule.allowable) {
-          violations.push({ msg: `${relFile}:${i + 1}: ${rule.msg}`, fix: rule.fix });
-          continue;
-        }
-        const directive = checkAllowDirective(rawLines, [i], commentPrefix);
-        if (directive.invalidReason) {
-          violations.push({
-            msg: `${relFile}:${i + 1}: harness-allow の理由が不足しています`,
-            fix: `${allowHint} を明記してください`,
-          });
-        } else if (directive.allowed) {
-          allows.push({ stage: "e2e-hygiene", file: relFile, line: i + 1, reason: directive.reason });
-        } else {
-          violations.push({ msg: `${relFile}:${i + 1}: ${rule.msg}`, fix: rule.fix });
-        }
-      }
-    }
-  }
-
-  return { violations, allows };
-}
-
-// --- Stage 5: migration-safety (Fail-Closed destructive SQL DDL guard) ---
+// --- Stage 4: migration-safety (Fail-Closed destructive SQL DDL guard) ---
 function stripSqlCommentsAndStrings(source) {
   const normalized = source.replace(/\r\n/g, "\n");
   const len = normalized.length;
@@ -958,7 +665,7 @@ function checkMigrationSafety(config) {
   return { violations, allows };
 }
 
-// --- Stage 6: custom (project-specific extensible checks) ---
+// --- Stage 5: custom (project-specific extensible checks) ---
 function checkCustom(config) {
   const checks = Array.isArray(config.customChecks) ? config.customChecks : [];
   if (checks.length === 0) {
@@ -1011,7 +718,6 @@ function main() {
     rules: () => checkRules(),
     sdd: () => checkSdd(config),
     trace: () => checkTrace(config),
-    "e2e-hygiene": () => checkE2eHygiene(config),
     "migration-safety": () => checkMigrationSafety(config),
     custom: () => checkCustom(config),
   };

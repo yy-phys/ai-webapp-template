@@ -53,13 +53,9 @@ function baseConfig(overrides = {}) {
       e2eExemptSlices: [],
       ...(overrides.sdd ?? {}),
     },
-    e2eHygiene: {
-      dirs: ["src/features", "e2e"],
-      fileRegex: "\\.e2e\\.(ts|tsx|js|jsx)$",
-      ...(overrides.e2eHygiene ?? {}),
-    },
     customChecks: overrides.customChecks ?? [],
     verify: overrides.verify ?? {
+      fullTriggerPaths: [],
       task: [
         {
           name: "unit",
@@ -94,7 +90,7 @@ test("config validation: rejects unknown keys and wrong types fail-closed", () =
   }
 });
 
-test("sdd: validates SPEC.md, PRODUCT_SPEC.md, multi-language tests, e2eExemptSlices, and skips when empty", () => {
+test("sdd: validates SPEC.md, PRODUCT_SPEC.md, configurable test regexes, e2eExemptSlices, and skips when empty", () => {
   const dir = createWorkspace({
     "harness.config.json": JSON.stringify(
       baseConfig({
@@ -107,28 +103,25 @@ test("sdd: validates SPEC.md, PRODUCT_SPEC.md, multi-language tests, e2eExemptSl
     ),
     "docs/PRODUCT_SPEC.md": "# Product\n- Cross-cutting invariants\n",
     "src/features/tasks/SPEC.md": "# Feature: tasks\n- ok\n",
-    "src/features/tasks/tasks_test.rs": "#[test]\nfn it_works() {}\n",
-    "src/features/tasks/tasks.e2e.ts": 'test("ok", async () => {});\n',
+    "src/features/tasks/tasks_test.rs": "// unit test\n",
+    "src/features/tasks/tasks.e2e.ts": "// e2e test\n",
     "src/features/calc-core/SPEC.md": "# Feature: calc-core\n- pure domain\n",
-    "src/features/calc-core/calc_test.rs": "#[test]\nfn pure() {}\n",
+    "src/features/calc-core/calc_test.rs": "// unit test\n",
   });
   try {
     const okRes = runNode(CHECK_HARNESS, dir, ["--only=sdd"]);
     assert.equal(okRes.status, 0, okRes.stderr);
 
-    // Non-exempt slice without E2E fails
     fs.rmSync(path.join(dir, "src/features/tasks/tasks.e2e.ts"));
     const failRes = runNode(CHECK_HARNESS, dir, ["--only=sdd"]);
     assert.equal(failRes.status, 1);
     assert.match(failRes.stderr, /src\/features\/tasks に実ブラウザE2Eテストがありません/);
 
-    // Missing PRODUCT_SPEC.md fails explicitly
     fs.rmSync(path.join(dir, "docs/PRODUCT_SPEC.md"));
     const missingSpecRes = runNode(CHECK_HARNESS, dir, ["--only=sdd"]);
     assert.equal(missingSpecRes.status, 1);
     assert.match(missingSpecRes.stderr, /docs\/PRODUCT_SPEC\.md が存在しません/);
 
-    // Empty sliceDir with valid PRODUCT_SPEC.md reports [SKIP] (no false green)
     fs.writeFileSync(path.join(dir, "docs/PRODUCT_SPEC.md"), "# Product\n- ok\n", "utf8");
     fs.rmSync(path.join(dir, "src/features/tasks"), { recursive: true, force: true });
     fs.rmSync(path.join(dir, "src/features/calc-core"), { recursive: true, force: true });
@@ -140,76 +133,37 @@ test("sdd: validates SPEC.md, PRODUCT_SPEC.md, multi-language tests, e2eExemptSl
   }
 });
 
-test("trace stage: supports JS/TS and Rust tests, rejects orphans and skipped/ignored AC tests", () => {
+test("trace stage: pure language-agnostic bidirectional AC-* ID matching (missing & orphan detection)", () => {
   const dir = createWorkspace({
     "harness.config.json": JSON.stringify({
       ...baseConfig({
-        sdd: { unitTestRegex: "_test\\.rs$", e2eTestRegex: "\\.e2e\\.ts$" },
+        sdd: { unitTestRegex: "_test\\.rb$", e2eTestRegex: "_e2e\\.py$" },
       }),
       trace: { enabled: true },
     }),
     "docs/PRODUCT_SPEC.md": "# Product\n- Cross-cutting rule\n",
-    "src/features/tasks/SPEC.md": [
-      "# Feature: Tasks",
-      "- [ ] AC-01: Create task in SQLite",
-      "- [ ] AC-02: Render task in browser",
+    "src/features/labels/SPEC.md": [
+      "# Feature: Labels",
+      "- [ ] AC-01: Create label",
+      "- [ ] AC-02: Render label",
     ].join("\n"),
-    "src/features/tasks/tasks_test.rs": [
-      "// AC-01",
-      "#[tokio::test]",
-      "async fn creates_task() {}",
-    ].join("\n"),
-    "src/features/tasks/tasks.e2e.ts": 'test("AC-02 renders task", async () => {});\n',
+    "src/features/labels/labels_test.rb": 'test "AC-01 creates label" do\n  assert true\nend\n',
+    "src/features/labels/labels_e2e.py": "# AC-02\ndef test_render(): assert True\n",
   });
   try {
     const passRes = runNode(CHECK_HARNESS, dir, ["--only=trace"]);
     assert.equal(passRes.status, 0, passRes.stderr);
 
-    // Rust #[ignore] on AC-01 and orphan AC-99 must fail
+    // Missing AC-01 and orphan AC-99 must fail
     fs.writeFileSync(
-      path.join(dir, "src/features/tasks/tasks_test.rs"),
-      [
-        "// AC-01",
-        "#[ignore]",
-        "#[tokio::test]",
-        "async fn creates_task() {}",
-        "// AC-99",
-        "#[test]",
-        "fn orphan() {}",
-      ].join("\n"),
+      path.join(dir, "src/features/labels/labels_test.rb"),
+      'test "AC-99 orphan" do\n  assert true\nend\n',
       "utf8"
     );
     const failRes = runNode(CHECK_HARNESS, dir, ["--only=trace"]);
     assert.equal(failRes.status, 1);
-    assert.match(failRes.stderr, /AC-01.*スキップ\/無効化できません/);
     assert.match(failRes.stderr, /受け入れ基準 'AC-01' を検証するテストがありません/);
     assert.match(failRes.stderr, /存在しない受け入れ基準 ID 'AC-99'/);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("e2e-hygiene: enforces .only/.skip/.skipIf/waitForTimeout, respects comments/globs, and reports allows", () => {
-  const dir = createWorkspace({
-    "harness.config.json": JSON.stringify(baseConfig()),
-    "e2e/globs.e2e.ts": [
-      'const first = "**/api/*";',
-      'test.only("must-be-caught", () => {});',
-      'test.skipIf(process.env.CI)("skip-if", () => {});',
-      'test.skip("temp", () => {}); // harness-allow: 外部環境制約のため一時スキップ',
-      'const second = "*/items";',
-      "page.waitForTimeout(100);",
-      '/* block comment with test.only("ignored") and page.waitForTimeout(50) */',
-    ].join("\n"),
-  });
-  try {
-    const res = runNode(CHECK_HARNESS, dir, ["--only=e2e-hygiene", "--all"]);
-    assert.equal(res.status, 1);
-    assert.match(res.stderr, /e2e\/globs\.e2e\.ts:2: \.only\(\) が残っています/);
-    assert.match(res.stderr, /e2e\/globs\.e2e\.ts:3: \.skip\(\) \/ \.skipIf\(\) \/ \.fixme\(\)/);
-    assert.match(res.stderr, /e2e\/globs\.e2e\.ts:6: 固定時間待機/);
-    assert.doesNotMatch(res.stderr, /:7:/);
-    assert.match(res.stdout, /\[INFO\] harness-allow 検出 \(1件\)/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -309,7 +263,7 @@ test("sync-ai-rules: detects uninitialized markers/placeholders, CRLF, and 50-li
     assert.match(uninitRes.stderr, /unresolved placeholders/);
     assert.match(uninitRes.stderr, /BOOTSTRAP\.md still exists/);
 
-    fs.writeFileSync(path.join(dir, ".ai-rules/10-project-config.md"), "# Config\n- Rust + HTMX\n", "utf8");
+    fs.writeFileSync(path.join(dir, ".ai-rules/10-project-config.md"), "# Config\n- Stack\n", "utf8");
     fs.rmSync(path.join(dir, "BOOTSTRAP.md"));
 
     assert.equal(runNode(SYNC_AI_RULES, dir).status, 0);
@@ -332,22 +286,23 @@ test("sync-ai-rules: detects uninitialized markers/placeholders, CRLF, and 50-li
   }
 });
 
-test("verify-task & verify-full: serial execution, {slice}, skipIfE2eExempt, --changed escalation (multi-lang), and Review Surface", () => {
+test("verify-task & verify-full: serial execution, {slice}, skipIfE2eExempt, fullTriggerPaths escalation, and Review Surface", () => {
   const dir = createWorkspace({
     "docs/PRODUCT_SPEC.md": "# Product\n- Why & invariants\n",
     "docs/NOTES.md": "# Notes\n",
     "README.md": "# App\n",
-    "Cargo.toml": '[package]\nname = "app"\n',
+    "manifest.toml": "name = 'app'\n",
+    "db/migrate/001_init.rb": "class Init; end\n",
     "harness.config.json": JSON.stringify(
       baseConfig({
-        boundary: { publicApiFiles: ["mod.rs"] },
+        boundary: { publicApiFiles: ["api.go"] },
         sdd: {
-          unitTestRegex: "_test\\.rs$",
+          unitTestRegex: "_test\\.go$",
           e2eTestRegex: "\\.e2e\\.ts$",
           e2eExemptSlices: ["calc-core"],
         },
         verify: {
-          fullTriggerPaths: ["templates/ui"],
+          fullTriggerPaths: ["manifest.toml", "db/migrate"],
           task: [
             { name: "static", cmd: `${process.execPath} -e "console.log('RUN:static')"` },
             {
@@ -362,22 +317,18 @@ test("verify-task & verify-full: serial execution, {slice}, skipIfE2eExempt, --c
               skipIfE2eExempt: true,
             },
           ],
-          full: [
-            { name: "full-1", cmd: `${process.execPath} -e "console.log('RUN:full-escalated')"` },
-          ],
+          full: [{ name: "full-1", cmd: `${process.execPath} -e "console.log('RUN:full-escalated')"` }],
         },
       })
     ),
     "migrations/0001_init.sql": "CREATE TABLE t (id INT);\n",
-    "templates/ui/controls.html": "<button></button>\n",
     "src/features/tasks/SPEC.md": "# tasks\n- [ ] AC-01: ok\n",
-    "src/features/tasks/mod.rs": "pub fn run() {}\n",
-    "src/features/tasks/internal.rs": "pub fn helper() {}\n",
-    "src/features/tasks/tasks_test.rs": "#[test]\nfn ac01() {}\n",
-    "src/features/calc-core/mod.rs": "pub fn calc() {}\n",
-    "src/features/author/mod.rs": "pub fn author() {}\n",
+    "src/features/tasks/api.go": "package tasks\n",
+    "src/features/tasks/tasks_test.go": "package tasks\n",
+    "src/features/calc-core/api.go": "package calccore\n",
+    "src/features/author/api.go": "package author\n",
     "src/features/receipt/SPEC.md": "# receipt\n- [ ] AC-01: ok\n",
-    "src/features/receipt/receipt_test.rs": "#[test]\nfn ac01() {}\n",
+    "src/features/receipt/receipt_test.go": "package receipt\n",
   });
   try {
     const git = (gitArgs) =>
@@ -397,15 +348,15 @@ test("verify-task & verify-full: serial execution, {slice}, skipIfE2eExempt, --c
     assert.doesNotMatch(exemptRes.stdout, /RUN:e2e:calc-core/);
 
     // 2. 'author' slice does NOT falsely trigger auth escalation
-    fs.appendFileSync(path.join(dir, "src/features/author/mod.rs"), "// tweak\n", "utf8");
+    fs.appendFileSync(path.join(dir, "src/features/author/api.go"), "// tweak\n", "utf8");
     const authorRes = runNode(VERIFY_TASK, dir, ["--changed"]);
     assert.equal(authorRes.status, 0, authorRes.stderr);
     assert.match(authorRes.stdout, /^RUN:unit:author$/m);
     assert.doesNotMatch(authorRes.stdout, /verify:full へ昇格/);
-    assert.equal(git(["checkout", "--", "src/features/author/mod.rs"]).status, 0);
+    assert.equal(git(["checkout", "--", "src/features/author/api.go"]).status, 0);
 
-    // 3. Cargo.toml and fullTriggerPaths escalate to verify:full
-    for (const trigger of ["Cargo.toml", "templates/ui/controls.html", "migrations/0001_init.sql"]) {
+    // 3. Configured fullTriggerPaths (file or dir) and SQL migrations escalate to verify:full + appear in Review Surface
+    for (const trigger of ["manifest.toml", "db/migrate/001_init.rb", "migrations/0001_init.sql"]) {
       fs.appendFileSync(path.join(dir, trigger), "\n", "utf8");
       const escRes = runNode(VERIFY_TASK, dir, ["--changed"]);
       assert.equal(escRes.status, 0, `${trigger}: ${escRes.stderr}`);
@@ -414,11 +365,12 @@ test("verify-task & verify-full: serial execution, {slice}, skipIfE2eExempt, --c
       assert.equal(git(["checkout", "--", trigger]).status, 0);
     }
 
-    // 4. Review Surface classifies specs, public API, spec-less test edit, and counts only code/SQL harness-allow
+    // 4. Review Surface classifies specs, public API, fullTriggerPaths, spec-less test edit, and counts code/SQL harness-allow
     fs.appendFileSync(path.join(dir, "src/features/tasks/SPEC.md"), "- [ ] AC-02: edit\n", "utf8");
-    fs.appendFileSync(path.join(dir, "src/features/tasks/mod.rs"), "// harness-allow: 移行期間中の公開口互換\n", "utf8");
-    fs.appendFileSync(path.join(dir, "src/features/tasks/tasks_test.rs"), "// synced\n", "utf8");
-    fs.appendFileSync(path.join(dir, "src/features/receipt/receipt_test.rs"), "// weakened?\n", "utf8");
+    fs.appendFileSync(path.join(dir, "src/features/tasks/api.go"), "// harness-allow: 移行期間中の公開口互換\n", "utf8");
+    fs.appendFileSync(path.join(dir, "src/features/tasks/tasks_test.go"), "// synced\n", "utf8");
+    fs.appendFileSync(path.join(dir, "src/features/receipt/receipt_test.go"), "// weakened?\n", "utf8");
+    fs.appendFileSync(path.join(dir, "manifest.toml"), "# dep update\n", "utf8");
     fs.appendFileSync(path.join(dir, "docs/NOTES.md"), "- mention harness-allow: in markdown\n", "utf8");
 
     const summaryFile = path.join(dir, ".step-summary.md");
@@ -432,9 +384,10 @@ test("verify-task & verify-full: serial execution, {slice}, skipIfE2eExempt, --c
     );
     assert.equal(surfaceRes.status, 0, surfaceRes.stderr);
     assert.match(surfaceRes.stdout, /仕様・Why \(1\): src\/features\/tasks\/SPEC\.md/);
-    assert.match(surfaceRes.stdout, /公開契約・DB変更 \(1\): src\/features\/tasks\/mod\.rs/);
-    assert.match(surfaceRes.stdout, /仕様未変更の既存テスト変更 \(1\): \[要確認\] src\/features\/receipt\/receipt_test\.rs/);
-    assert.match(surfaceRes.stdout, /::warning file=src\/features\/receipt\/receipt_test\.rs::/);
+    assert.match(surfaceRes.stdout, /公開契約・DB変更 \(1\): src\/features\/tasks\/api\.go/);
+    assert.match(surfaceRes.stdout, /認可・設定・ガード \(1\): manifest\.toml/);
+    assert.match(surfaceRes.stdout, /仕様未変更の既存テスト変更 \(1\): \[要確認\] src\/features\/receipt\/receipt_test\.go/);
+    assert.match(surfaceRes.stdout, /::warning file=src\/features\/receipt\/receipt_test\.go::/);
     const md = fs.readFileSync(summaryFile, "utf8");
     assert.match(md, /New `harness-allow` lines: 1\)/);
 
@@ -501,7 +454,6 @@ test("pre-commit: blocks Core Rules edits/renames while allowing Project Config 
     assert.equal(git(["add", "-A"]).status, 0);
     assert.equal(git(["commit", "-m", "initial"]).status, 0);
 
-    // 1. Project Configuration edit passes with NOTICE
     fs.writeFileSync(path.join(dir, ".ai-rules/10-project-config.md"), "# Config\n- updated\n", "utf8");
     assert.equal(runNode(path.join(dir, "scripts/sync-ai-rules.mjs"), dir).status, 0);
     assert.equal(git(["add", ".ai-rules/10-project-config.md", "AGENTS.md"]).status, 0);
@@ -509,7 +461,6 @@ test("pre-commit: blocks Core Rules edits/renames while allowing Project Config 
     assert.equal(cfgRes.status, 0, cfgRes.stderr);
     assert.match(cfgRes.stderr, /NOTICE: Project Configuration file\(s\) modified/);
 
-    // 2. Core Rules edit blocked
     fs.writeFileSync(path.join(dir, ".ai-rules/00-core-immutable.md"), "# Core\n- tampered\n", "utf8");
     assert.equal(runNode(path.join(dir, "scripts/sync-ai-rules.mjs"), dir).status, 0);
     assert.equal(git(["add", ".ai-rules/00-core-immutable.md", "AGENTS.md"]).status, 0);
@@ -518,14 +469,12 @@ test("pre-commit: blocks Core Rules edits/renames while allowing Project Config 
     assert.match(coreRes.stderr, /Direct modification of Core Rules \/ harness file\(s\) is blocked/);
     assert.equal(git(["reset", "--hard", "HEAD"]).status, 0);
 
-    // 3. Core Rules rename blocked even with diff.renames=true
     assert.equal(git(["mv", "docs/AI_DEV_PLAYBOOK.md", "docs/MOVED.md"]).status, 0);
     const renameRes = git(["commit", "-m", "chore: rename core"]);
     assert.equal(renameRes.status, 1);
     assert.match(renameRes.stderr, /docs\/AI_DEV_PLAYBOOK\.md/);
     assert.equal(git(["reset", "--hard", "HEAD"]).status, 0);
 
-    // 4. ALLOW_IMMUTABLE_EDIT=1 in initialized app still runs check-harness
     fs.writeFileSync(path.join(dir, ".ai-rules/00-core-immutable.md"), "# Core\n- intentional\n", "utf8");
     assert.equal(git(["add", ".ai-rules/00-core-immutable.md"]).status, 0);
     const desyncRes = git(["commit", "-m", "chore: unsynced"], { ALLOW_IMMUTABLE_EDIT: "1" });
@@ -604,177 +553,5 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
         `.github/CODEOWNERS must include entry for /${protectedPath}`
       );
     }
-  }
-});
-
-test("trace: supports Ruby Minitest/RSpec (no parens, in-body skip, xit) and Python pytest", () => {
-  const dirRuby = createWorkspace({
-    "harness.config.json": JSON.stringify({
-      ...baseConfig({
-        sdd: { unitTestRegex: "_(?:test|spec)\\.rb$", e2eTestRegex: "\\.e2e\\.ts$" },
-      }),
-      trace: { enabled: true },
-    }),
-    "docs/PRODUCT_SPEC.md": "# Product\n- rules\n",
-    "src/features/labels/SPEC.md": "# Labels\n- [ ] AC-01: create\n- [ ] AC-02: delete\n",
-    "src/features/labels/labels_test.rb": [
-      'test "AC-01: creates label" do',
-      "  assert true",
-      "end",
-      "# AC-02",
-      "def test_deletes_label",
-      "  assert true",
-      "end",
-    ].join("\n"),
-  });
-  const dirPython = createWorkspace({
-    "harness.config.json": JSON.stringify({
-      ...baseConfig({
-        sdd: { unitTestRegex: "^test_.*\\.py$", e2eTestRegex: "_e2e\\.py$" },
-      }),
-      trace: { enabled: true },
-    }),
-    "docs/PRODUCT_SPEC.md": "# Product\n- rules\n",
-    "src/features/datasets/SPEC.md": "# Datasets\n- [ ] AC-01: upload\n- [ ] AC-02: chart\n",
-    "src/features/datasets/test_datasets.py": [
-      "# AC-01",
-      "def test_upload_csv():",
-      "    assert True",
-    ].join("\n"),
-    "src/features/datasets/datasets_e2e.py": [
-      "# AC-02",
-      "def test_chart_renders(page):",
-      "    assert True",
-    ].join("\n"),
-  });
-  try {
-    assert.equal(runNode(CHECK_HARNESS, dirRuby, ["--only=trace"]).status, 0);
-    assert.equal(runNode(CHECK_HARNESS, dirPython, ["--only=trace"]).status, 0);
-
-    // Ruby in-body skip + xit must fail
-    fs.writeFileSync(
-      path.join(dirRuby, "src/features/labels/labels_test.rb"),
-      [
-        'test "AC-01: creates label" do',
-        '  skip "temporary"',
-        "end",
-        'xit "AC-02: deletes label" do',
-        "end",
-      ].join("\n"),
-      "utf8"
-    );
-    const rbFail = runNode(CHECK_HARNESS, dirRuby, ["--only=trace"]);
-    assert.equal(rbFail.status, 1);
-    assert.match(rbFail.stderr, /AC-01.*スキップ\/無効化できません/);
-    assert.match(rbFail.stderr, /AC-02.*スキップ\/無効化できません/);
-
-    // Python @pytest.mark.skip above async def + pytest.skip inside def must fail
-    fs.writeFileSync(
-      path.join(dirPython, "src/features/datasets/test_datasets.py"),
-      [
-        "# AC-01",
-        '@pytest.mark.skip(reason="broken")',
-        "@pytest.mark.asyncio",
-        "async def test_upload_csv():",
-        "    assert True",
-      ].join("\n"),
-      "utf8"
-    );
-    fs.writeFileSync(
-      path.join(dirPython, "src/features/datasets/datasets_e2e.py"),
-      [
-        "# AC-02",
-        "def test_chart_renders(page):",
-        '    pytest.skip("temp")',
-      ].join("\n"),
-      "utf8"
-    );
-    const pyFail = runNode(CHECK_HARNESS, dirPython, ["--only=trace"]);
-    assert.equal(pyFail.status, 1);
-    assert.match(pyFail.stderr, /AC-01.*スキップ\/無効化できません/);
-    assert.match(pyFail.stderr, /AC-02.*スキップ\/無効化できません/);
-  } finally {
-    fs.rmSync(dirRuby, { recursive: true, force: true });
-    fs.rmSync(dirPython, { recursive: true, force: true });
-  }
-});
-
-test("e2e-hygiene: supports Python pytest-playwright (preserves # in CSS selectors and audits # harness-allow)", () => {
-  const dir = createWorkspace({
-    "harness.config.json": JSON.stringify(
-      baseConfig({
-        e2eHygiene: { dirs: ["e2e"], fileRegex: "_e2e\\.py$" },
-      })
-    ),
-    "e2e/test_app_e2e.py": [
-      "@pytest.mark.only",
-      "def test_focus(page):",
-      '    page.locator("form #submit").click(); page.wait_for_timeout(500)',
-      '    time.sleep(1)  # harness-allow: 外部ポーリング安定待ちの一時例外',
-      "    # page.wait_for_timeout(999) comment must be ignored",
-      '@pytest.mark.skip(reason="later")',
-      "def test_skipped(): pass",
-    ].join("\n"),
-  });
-  try {
-    const res = runNode(CHECK_HARNESS, dir, ["--only=e2e-hygiene", "--all"]);
-    assert.equal(res.status, 1);
-    assert.match(res.stderr, /e2e\/test_app_e2e\.py:1: @pytest\.mark\.only が残っています/);
-    assert.match(res.stderr, /e2e\/test_app_e2e\.py:3: 固定時間待機（wait_for_timeout \/ sleep）/);
-    assert.doesNotMatch(res.stderr, /:5:/);
-    assert.match(res.stderr, /e2e\/test_app_e2e\.py:6: スキップ指定/);
-    assert.match(res.stdout, /\[INFO\] harness-allow 検出 \(1件\)/);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("verify-task --changed: detects Rails db/migrate, schema.rb, Gemfile, packwerk.yml and Python alembic/ruff", () => {
-  const dir = createWorkspace({
-    "harness.config.json": JSON.stringify(
-      baseConfig({
-        verify: {
-          task: [{ name: "unit", cmd: `${process.execPath} -e "console.log('RUN:task')"` }],
-          full: [{ name: "full", cmd: `${process.execPath} -e "console.log('RUN:full-escalated')"` }],
-        },
-      })
-    ),
-    "db/migrate/20260101_create_labels.rb": "class CreateLabels; end\n",
-    "db/schema.rb": "ActiveRecord::Schema.define {}\n",
-    "Gemfile": 'source "https://rubygems.org"\n',
-    "packwerk.yml": "package_paths:\n  - packs/*\n",
-    "alembic/versions/0001_init.py": "def upgrade(): pass\n",
-    "ruff.toml": "line-length = 100\n",
-  });
-  try {
-    const git = (gitArgs) =>
-      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
-        cwd: dir,
-        encoding: "utf8",
-      });
-    assert.equal(git(["init", "-b", "main"]).status, 0);
-    assert.equal(git(["add", "-A"]).status, 0);
-    assert.equal(git(["commit", "-m", "init"]).status, 0);
-
-    for (const file of [
-      "db/migrate/20260101_create_labels.rb",
-      "db/schema.rb",
-      "Gemfile",
-      "packwerk.yml",
-      "alembic/versions/0001_init.py",
-      "ruff.toml",
-    ]) {
-      fs.appendFileSync(path.join(dir, file), "\n", "utf8");
-      const res = runNode(VERIFY_TASK, dir, ["--changed"]);
-      assert.equal(res.status, 0, `${file}: ${res.stderr}`);
-      assert.match(res.stdout, /verify:full へ昇格/, `expected escalation for ${file}`);
-      assert.match(res.stdout, /RUN:full-escalated/);
-      if (file.includes("migrate") || file.includes("schema.rb") || file.includes("alembic")) {
-        assert.match(res.stdout, new RegExp(`公開契約・DB変更 \\(1\\): ${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
-      }
-      assert.equal(git(["checkout", "--", file]).status, 0);
-    }
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

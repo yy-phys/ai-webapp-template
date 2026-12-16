@@ -97,54 +97,41 @@ function collectChangedFiles() {
   return { changedFiles: [...files].sort(), modifiedTracked };
 }
 
-const SCHEMA_OR_MIGRATION_RE =
-  /(?:^|\/)(?:migrations?|migrate|alembic|prisma|drizzle)\/|(?:^|\/)schema\.rb$|\.(?:sql|prisma)$/i;
+// Language-agnostic path matchers only; stack-specific manifests/configs/ORM migrations belong in verify.fullTriggerPaths.
+const SQL_OR_MIGRATION_RE = /(?:^|\/)migrations?\/|\.sql$/i;
 const AUTH_PATH_RE = /(^|[\/._-])(?:auth|authentication|authorization)([\/._-]|$)/i;
-const ROOT_CONFIG_RE =
-  /^(?:tsconfig(?:\.[^/]+)?\.json|(?:eslint|prettier|vitest|jest|playwright|vite|next|nuxt|svelte|astro|remix|tailwind|postcss|drizzle|prisma)\.config\.[^/]+|biome\.jsonc?|\.eslintrc(?:\.[^/]+)?|clippy\.toml|rustfmt\.toml|rust-toolchain\.toml|\.rubocop\.yml|packwerk\.yml|Rakefile|alembic\.ini|ruff\.toml|\.importlinter|mypy\.ini|pytest\.ini|Makefile)$/;
-const MANIFEST_AND_LOCK_FILES = [
-  "package.json",
-  "package-lock.json",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-  "bun.lock",
-  "bun.lockb",
-  "Cargo.toml",
-  "Cargo.lock",
-  "go.mod",
-  "go.sum",
-  "Gemfile",
-  "Gemfile.lock",
-  "pyproject.toml",
-  "uv.lock",
-  "poetry.lock",
-];
+
+function getConfiguredTriggerPaths(config) {
+  const out = [];
+  if (Array.isArray(config.verify?.fullTriggerPaths)) {
+    for (const p of config.verify.fullTriggerPaths) {
+      if (isConfigured(p)) {
+        const norm = normalizeRelPath(p);
+        if (norm) out.push(norm);
+      }
+    }
+  }
+  return out;
+}
+
+const matchesPathPrefix = (file, normPath) => file === normPath || file.startsWith(`${normPath}/`);
 
 function classifyChanges(changedFiles, config) {
   const b = config.boundary ?? {};
   const sliceNorm = isConfigured(b.sliceDir) ? normalizeRelPath(b.sliceDir) : null;
   const slicePrefix = sliceNorm ? `${sliceNorm}/` : null;
-  const fullTriggerPrefixes = [
+  const fullTriggerDirs = [
     b.sharedDir,
     b.sharedUiDir,
     b.sharedDomainDir,
     b.appDir,
     "scripts/project-checks",
     ".ai-rules",
+    ...getConfiguredTriggerPaths(config),
   ]
     .filter(isConfigured)
     .map(normalizeRelPath)
-    .filter(Boolean)
-    .map((d) => `${d}/`);
-
-  if (Array.isArray(config.verify?.fullTriggerPaths)) {
-    for (const p of config.verify.fullTriggerPaths) {
-      if (isConfigured(p)) {
-        const norm = normalizeRelPath(p);
-        if (norm) fullTriggerPrefixes.push(`${norm}/`);
-      }
-    }
-  }
+    .filter(Boolean);
 
   const productSpec = isConfigured(config.sdd?.productSpecPath)
     ? normalizeRelPath(config.sdd.productSpecPath)
@@ -152,10 +139,10 @@ function classifyChanges(changedFiles, config) {
   const fullTriggerExact = new Set([
     "harness.config.json",
     "AGENTS.md",
+    "DESIGN.md",
     productSpec,
     ".github/workflows/ci.yml",
     ".mwgrc",
-    ...MANIFEST_AND_LOCK_FILES,
   ]);
 
   const fullReasons = [];
@@ -163,12 +150,11 @@ function classifyChanges(changedFiles, config) {
 
   for (const file of changedFiles) {
     const isExactFull = fullTriggerExact.has(file);
-    const isPrefixFull = fullTriggerPrefixes.some((p) => file === p.slice(0, -1) || file.startsWith(p));
-    const isRootConfig = ROOT_CONFIG_RE.test(file);
+    const isPrefixFull = fullTriggerDirs.some((p) => matchesPathPrefix(file, p));
     const isAuth = AUTH_PATH_RE.test(file);
-    const isSchemaOrMigration = SCHEMA_OR_MIGRATION_RE.test(file);
+    const isSqlOrMigration = SQL_OR_MIGRATION_RE.test(file);
 
-    if (isExactFull || isPrefixFull || isRootConfig || isAuth || isSchemaOrMigration) {
+    if (isExactFull || isPrefixFull || isAuth || isSqlOrMigration) {
       fullReasons.push(file);
     }
 
@@ -202,7 +188,8 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
   const slicePrefix = sliceNorm ? `${sliceNorm}/` : null;
   const rawApis = Array.isArray(b.publicApiFiles) ? b.publicApiFiles.filter(isConfigured) : [];
   const apiExact = new Set(rawApis.map((f) => f.replace(/^\/+|\/+$/g, "")));
-  const configExact = new Set(["harness.config.json", "AGENTS.md", ".mwgrc", ...MANIFEST_AND_LOCK_FILES]);
+  const configuredTriggers = getConfiguredTriggerPaths(config);
+  const configExact = new Set(["harness.config.json", "AGENTS.md", ".mwgrc"]);
 
   const specs = [];
   const contractsAndData = [];
@@ -224,11 +211,11 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
         const rest = file.slice(slicePrefix.length).split("/");
         return rest.length === 2 && apiExact.has(rest[1]);
       })();
-    const isContractOrSchema = isSlicePublicApi || SCHEMA_OR_MIGRATION_RE.test(file);
+    const isContractOrSchema = isSlicePublicApi || SQL_OR_MIGRATION_RE.test(file);
     const isSecOrCfg =
       AUTH_PATH_RE.test(file) ||
       configExact.has(file) ||
-      ROOT_CONFIG_RE.test(file) ||
+      configuredTriggers.some((p) => matchesPathPrefix(file, p)) ||
       file.startsWith(".ai-rules/") ||
       file.startsWith(".github/") ||
       file.startsWith("scripts/");
