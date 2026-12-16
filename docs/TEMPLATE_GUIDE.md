@@ -50,9 +50,9 @@
 ### 機械検証する項目（`scripts/check-harness.mjs`）
 1. **`rules`:** 未初期化マーカー・プレースホルダ残存、`BOOTSTRAP.md` 残存、`20-project-mutable.md` 行数上限、`AGENTS.md` 同期一致
 2. **`sdd`:** `docs/PRODUCT_SPEC.md` 存在・非空、各スライスの `SPEC.md` 存在・行数上限、単体/結合テスト存在（`sdd.unitTestRegex` で全言語対応）、E2Eテスト存在（`sdd.e2eExemptSlices` でUIなしスライスのみ除外可）
-3. **`trace`（`trace: true` または `trace.enabled: true` 時のみ実行）:** 各スライス `SPEC.md` の受け入れ基準（`AC-01`...）とスライス内テスト（JS/TS `test`/`it`・Rust `#[test]`/`#[tokio::test]`・Go `func Test`・Python `def test_`）の1対1双方向網羅、孤児ID参照の禁止、トレース対象テストでのスキップ（`.skip`/`.skipIf`/`.todo`/`.fixme`/`#[ignore]`/`@pytest.mark.skip`）禁止
-4. **`e2e-hygiene`:** `.only()` 禁止、理由なき `.skip()` / `.skipIf()` / `.fixme()` / 固定時間待機（`waitForTimeout` / `setTimeout` sleep）禁止、および `harness-allow` 件数・理由のサマリー出力（対象0件時は `[SKIP]`）
-5. **`migration-safety`:** マイグレーションSQL（`migrations/`・`prisma/migrations/`・`drizzle/` 等、未作成時は `[SKIP]`）における破壊的DDL（`DROP TABLE`・`DROP COLUMN`・`TRUNCATE`）および後方互換性のない `ALTER TABLE ... ADD COLUMN ... NOT NULL`（`DEFAULT` 未指定）を Fail-Closed でブロック（人間承認済み例外のみ `-- harness-allow: <5文字以上の理由>` で許可）
+3. **`trace`（`trace: true` または `trace.enabled: true` 時のみ実行）:** 各スライス `SPEC.md` の受け入れ基準（`AC-01`...）とスライス内テスト（JS/TS `test`/`it`・Rust `#[test]`/`#[tokio::test]`・Go `func Test`・Python `def test_`・Ruby `test "..." do`/`it "..." do`/`def test_`）の1対1双方向網羅、孤児ID参照の禁止、トレース対象テストでのスキップ（`.skip`/`.skipIf`/`.todo`/`.fixme`/`#[ignore]`/`@pytest.mark.skip`/`@pytest.mark.xfail`/`pytest.skip`/`xit`/`skip`/`pending`）禁止
+4. **`e2e-hygiene`:** JS/TS（`.only`/`.skip`/`.skipIf`/`.fixme`/`waitForTimeout`/`setTimeout`）・Python（`@pytest.mark.only`/`@pytest.mark.skip`/`xfail`/`pytest.skip`/`wait_for_timeout`/`time.sleep`/`asyncio.sleep`）・Ruby（`fit`/`focus: true`/`xit`/`skip`/`pending`/`wait_for_timeout`/`sleep`）をファイル拡張子別に検査し、`harness-allow`（`//` または `#`）件数・理由をサマリー出力（対象0件時は `[SKIP]`）
+5. **`migration-safety`:** マイグレーションSQL（`migrations/`・`prisma/migrations/`・`drizzle/` 等、未作成時は `[SKIP]`）における破壊的DDL（`DROP TABLE`・`DROP COLUMN`・`TRUNCATE`）および後方互換性のない `ALTER TABLE ... ADD COLUMN ... NOT NULL`（`DEFAULT` 未指定）を Fail-Closed でブロック（人間承認済み例外のみ `-- harness-allow: <5文字以上の理由>` で許可）。Rails（`db/migrate/*.rb`）・Alembic・Django 等のコード系マイグレーション採用時は、言語ネイティブ機構（`strong_migrations` 等）または `scripts/project-checks/*` で破壊的操作を補完する。
 6. **`custom`（現場拡張 Fail-Closed スロット）:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。テンプレート・CSSトークン・認可ラッパー等の固有チェックを最小の単体テスト付きで運用する。
 
 ### 現場でハーネスを洗練させる進化サイクル
@@ -63,7 +63,7 @@
 
 ## 4. 検証ランナー（`verify:task` / `verify:full`）の仕組み
 
-パッケージマネージャの多重ネストによるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。序盤（〜5スライス前後）は `verify:full` 自体が高速なため全件検証中心で安全に回し、スライス数が増えてから `verify:task <slice>` / `--changed` による差分検証ループが真価を発揮します。各ステップは Node.js の `shell: true`（Windows では `cmd.exe`）経由で実行されるため、クロスプラットフォーム互換性を保つ場合は `NODE_ENV=test ...` 等の POSIX 固有構文を避けてください。
+パッケージマネージャの多重ネストによるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。序盤（〜5スライス前後）は `verify:full` 自体が高速なため全件検証中心で安全に回し、スライス数が増えてから `verify:task <slice>` / `--changed` による差分検証ループが真価を発揮します。中規模時にナビ追加等で共有レイアウト編集による `verify:full` 昇格が頻発する場合は、ナビ項目を設定配列／レジストリ駆動にして共有レイアウト編集を減らすと高速ループを維持しやすくなります。また `modern-web-guidance` の `legacy-scan` を `verify:full` へ組み込む場合は、オフライン・サンドボックス環境で止まらないよう `devDependencies` 固定やキャッシュ優先（`npx --offline` フォールバック）・CI 実行を検討してください（SSR テンプレートでは実装前の `search` / `retrieve` 参照を主とし、`legacy-scan` は CSS/JS 補助監査と位置づけます）。Python `import-linter` 等でスライス増加時の契約更新漏れを防ぎたい場合は、他スライス内部モジュールへの直接 import 禁止を `scripts/project-checks/*` で薄く補うのも有効です。各ステップは Node.js の `shell: true`（Windows では `cmd.exe`）経由で実行されるため、クロスプラットフォーム互換性を保つ場合は `NODE_ENV=test ...` 等の POSIX 固有構文を避けてください。
 
 ```bash
 # 変更差分から自動判定（共有領域・認証・DBスキーマ/マイグレーション・.ai-rules・主要マニフェスト/設定・verify.fullTriggerPaths 変更時は自動で verify:full へ昇格）

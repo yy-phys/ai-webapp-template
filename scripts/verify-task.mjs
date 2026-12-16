@@ -97,10 +97,11 @@ function collectChangedFiles() {
   return { changedFiles: [...files].sort(), modifiedTracked };
 }
 
-const SCHEMA_OR_MIGRATION_RE = /(?:^|\/)(?:migrations?|prisma|drizzle)\/|\.(?:sql|prisma)$/i;
+const SCHEMA_OR_MIGRATION_RE =
+  /(?:^|\/)(?:migrations?|migrate|alembic|prisma|drizzle)\/|(?:^|\/)schema\.rb$|\.(?:sql|prisma)$/i;
 const AUTH_PATH_RE = /(^|[\/._-])(?:auth|authentication|authorization)([\/._-]|$)/i;
 const ROOT_CONFIG_RE =
-  /^(?:tsconfig(?:\.[^/]+)?\.json|(?:eslint|prettier|vitest|jest|playwright|vite|next|nuxt|svelte|astro|remix|tailwind|postcss|drizzle|prisma)\.config\.[^/]+|biome\.jsonc?|\.eslintrc(?:\.[^/]+)?|clippy\.toml|rustfmt\.toml|rust-toolchain\.toml|Makefile)$/;
+  /^(?:tsconfig(?:\.[^/]+)?\.json|(?:eslint|prettier|vitest|jest|playwright|vite|next|nuxt|svelte|astro|remix|tailwind|postcss|drizzle|prisma)\.config\.[^/]+|biome\.jsonc?|\.eslintrc(?:\.[^/]+)?|clippy\.toml|rustfmt\.toml|rust-toolchain\.toml|\.rubocop\.yml|packwerk\.yml|Rakefile|alembic\.ini|ruff\.toml|\.importlinter|mypy\.ini|pytest\.ini|Makefile)$/;
 const MANIFEST_AND_LOCK_FILES = [
   "package.json",
   "package-lock.json",
@@ -112,6 +113,8 @@ const MANIFEST_AND_LOCK_FILES = [
   "Cargo.lock",
   "go.mod",
   "go.sum",
+  "Gemfile",
+  "Gemfile.lock",
   "pyproject.toml",
   "uv.lock",
   "poetry.lock",

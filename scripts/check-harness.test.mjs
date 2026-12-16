@@ -606,3 +606,175 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
     }
   }
 });
+
+test("trace: supports Ruby Minitest/RSpec (no parens, in-body skip, xit) and Python pytest", () => {
+  const dirRuby = createWorkspace({
+    "harness.config.json": JSON.stringify({
+      ...baseConfig({
+        sdd: { unitTestRegex: "_(?:test|spec)\\.rb$", e2eTestRegex: "\\.e2e\\.ts$" },
+      }),
+      trace: { enabled: true },
+    }),
+    "docs/PRODUCT_SPEC.md": "# Product\n- rules\n",
+    "src/features/labels/SPEC.md": "# Labels\n- [ ] AC-01: create\n- [ ] AC-02: delete\n",
+    "src/features/labels/labels_test.rb": [
+      'test "AC-01: creates label" do',
+      "  assert true",
+      "end",
+      "# AC-02",
+      "def test_deletes_label",
+      "  assert true",
+      "end",
+    ].join("\n"),
+  });
+  const dirPython = createWorkspace({
+    "harness.config.json": JSON.stringify({
+      ...baseConfig({
+        sdd: { unitTestRegex: "^test_.*\\.py$", e2eTestRegex: "_e2e\\.py$" },
+      }),
+      trace: { enabled: true },
+    }),
+    "docs/PRODUCT_SPEC.md": "# Product\n- rules\n",
+    "src/features/datasets/SPEC.md": "# Datasets\n- [ ] AC-01: upload\n- [ ] AC-02: chart\n",
+    "src/features/datasets/test_datasets.py": [
+      "# AC-01",
+      "def test_upload_csv():",
+      "    assert True",
+    ].join("\n"),
+    "src/features/datasets/datasets_e2e.py": [
+      "# AC-02",
+      "def test_chart_renders(page):",
+      "    assert True",
+    ].join("\n"),
+  });
+  try {
+    assert.equal(runNode(CHECK_HARNESS, dirRuby, ["--only=trace"]).status, 0);
+    assert.equal(runNode(CHECK_HARNESS, dirPython, ["--only=trace"]).status, 0);
+
+    // Ruby in-body skip + xit must fail
+    fs.writeFileSync(
+      path.join(dirRuby, "src/features/labels/labels_test.rb"),
+      [
+        'test "AC-01: creates label" do',
+        '  skip "temporary"',
+        "end",
+        'xit "AC-02: deletes label" do',
+        "end",
+      ].join("\n"),
+      "utf8"
+    );
+    const rbFail = runNode(CHECK_HARNESS, dirRuby, ["--only=trace"]);
+    assert.equal(rbFail.status, 1);
+    assert.match(rbFail.stderr, /AC-01.*スキップ\/無効化できません/);
+    assert.match(rbFail.stderr, /AC-02.*スキップ\/無効化できません/);
+
+    // Python @pytest.mark.skip above async def + pytest.skip inside def must fail
+    fs.writeFileSync(
+      path.join(dirPython, "src/features/datasets/test_datasets.py"),
+      [
+        "# AC-01",
+        '@pytest.mark.skip(reason="broken")',
+        "@pytest.mark.asyncio",
+        "async def test_upload_csv():",
+        "    assert True",
+      ].join("\n"),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(dirPython, "src/features/datasets/datasets_e2e.py"),
+      [
+        "# AC-02",
+        "def test_chart_renders(page):",
+        '    pytest.skip("temp")',
+      ].join("\n"),
+      "utf8"
+    );
+    const pyFail = runNode(CHECK_HARNESS, dirPython, ["--only=trace"]);
+    assert.equal(pyFail.status, 1);
+    assert.match(pyFail.stderr, /AC-01.*スキップ\/無効化できません/);
+    assert.match(pyFail.stderr, /AC-02.*スキップ\/無効化できません/);
+  } finally {
+    fs.rmSync(dirRuby, { recursive: true, force: true });
+    fs.rmSync(dirPython, { recursive: true, force: true });
+  }
+});
+
+test("e2e-hygiene: supports Python pytest-playwright (preserves # in CSS selectors and audits # harness-allow)", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(
+      baseConfig({
+        e2eHygiene: { dirs: ["e2e"], fileRegex: "_e2e\\.py$" },
+      })
+    ),
+    "e2e/test_app_e2e.py": [
+      "@pytest.mark.only",
+      "def test_focus(page):",
+      '    page.locator("form #submit").click(); page.wait_for_timeout(500)',
+      '    time.sleep(1)  # harness-allow: 外部ポーリング安定待ちの一時例外',
+      "    # page.wait_for_timeout(999) comment must be ignored",
+      '@pytest.mark.skip(reason="later")',
+      "def test_skipped(): pass",
+    ].join("\n"),
+  });
+  try {
+    const res = runNode(CHECK_HARNESS, dir, ["--only=e2e-hygiene", "--all"]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /e2e\/test_app_e2e\.py:1: @pytest\.mark\.only が残っています/);
+    assert.match(res.stderr, /e2e\/test_app_e2e\.py:3: 固定時間待機（wait_for_timeout \/ sleep）/);
+    assert.doesNotMatch(res.stderr, /:5:/);
+    assert.match(res.stderr, /e2e\/test_app_e2e\.py:6: スキップ指定/);
+    assert.match(res.stdout, /\[INFO\] harness-allow 検出 \(1件\)/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verify-task --changed: detects Rails db/migrate, schema.rb, Gemfile, packwerk.yml and Python alembic/ruff", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(
+      baseConfig({
+        verify: {
+          task: [{ name: "unit", cmd: `${process.execPath} -e "console.log('RUN:task')"` }],
+          full: [{ name: "full", cmd: `${process.execPath} -e "console.log('RUN:full-escalated')"` }],
+        },
+      })
+    ),
+    "db/migrate/20260101_create_labels.rb": "class CreateLabels; end\n",
+    "db/schema.rb": "ActiveRecord::Schema.define {}\n",
+    "Gemfile": 'source "https://rubygems.org"\n',
+    "packwerk.yml": "package_paths:\n  - packs/*\n",
+    "alembic/versions/0001_init.py": "def upgrade(): pass\n",
+    "ruff.toml": "line-length = 100\n",
+  });
+  try {
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    assert.equal(git(["add", "-A"]).status, 0);
+    assert.equal(git(["commit", "-m", "init"]).status, 0);
+
+    for (const file of [
+      "db/migrate/20260101_create_labels.rb",
+      "db/schema.rb",
+      "Gemfile",
+      "packwerk.yml",
+      "alembic/versions/0001_init.py",
+      "ruff.toml",
+    ]) {
+      fs.appendFileSync(path.join(dir, file), "\n", "utf8");
+      const res = runNode(VERIFY_TASK, dir, ["--changed"]);
+      assert.equal(res.status, 0, `${file}: ${res.stderr}`);
+      assert.match(res.stdout, /verify:full へ昇格/, `expected escalation for ${file}`);
+      assert.match(res.stdout, /RUN:full-escalated/);
+      if (file.includes("migrate") || file.includes("schema.rb") || file.includes("alembic")) {
+        assert.match(res.stdout, new RegExp(`公開契約・DB変更 \\(1\\): ${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+      }
+      assert.equal(git(["checkout", "--", file]).status, 0);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
