@@ -34,20 +34,14 @@ if (selectedStages) {
 
 const IGNORED_DIRS = new Set([
   "node_modules",
-  ".git",
   "target",
   "dist",
-  ".next",
-  ".nuxt",
-  ".svelte-kit",
-  ".astro",
   "build",
   "out",
   "coverage",
   "test-results",
   "playwright-report",
   "__pycache__",
-  ".venv",
   "venv",
 ]);
 
@@ -71,7 +65,7 @@ function collectFiles(dir, fileRegex) {
   /** @type {string[]} */
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (IGNORED_DIRS.has(entry.name)) continue;
+    if (entry.isDirectory() && (entry.name.startsWith(".") || IGNORED_DIRS.has(entry.name))) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       out.push(...collectFiles(full, fileRegex));
@@ -176,6 +170,8 @@ const CONFIG_SCHEMA = {
       productSpecPath: ["string|null", isStringOrNull],
       specFileName: ["string", (v) => typeof v === "string"],
       maxSpecLines: ["number", (v) => typeof v === "number" && Number.isFinite(v) && v > 0],
+      unitTestDir: ["string|null", isStringOrNull],
+      e2eTestDir: ["string|null", isStringOrNull],
       unitTestRegex: ["string", (v) => typeof v === "string"],
       e2eTestRegex: ["string", (v) => typeof v === "string"],
       requireUnitTest: ["boolean", (v) => typeof v === "boolean"],
@@ -322,6 +318,36 @@ function checkRules() {
   }
 }
 
+/**
+ * スライス配下および任意設定の分離テストディレクトリ（sdd.unitTestDir / sdd.e2eTestDir）からテストファイルを収集する。
+ * @param {string} sliceAbs @param {string} sliceName @param {any} sdd
+ */
+function collectSliceTests(sliceAbs, sliceName, sdd) {
+  const unitRe = new RegExp(sdd.unitTestRegex ?? "\\.(test|spec)\\.(ts|tsx|js|jsx)$");
+  const e2eRe = new RegExp(sdd.e2eTestRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
+
+  const unitDirs = [sliceAbs];
+  if (isConfigured(sdd.unitTestDir)) {
+    unitDirs.push(path.join(ROOT, normalizeRelPath(sdd.unitTestDir), sliceName));
+  }
+  const e2eDirs = [sliceAbs];
+  if (isConfigured(sdd.e2eTestDir)) {
+    e2eDirs.push(path.join(ROOT, normalizeRelPath(sdd.e2eTestDir), sliceName));
+  }
+
+  const unitFiles = [
+    ...new Set(
+      unitDirs.flatMap((d) =>
+        collectFiles(d, /.*/).filter((f) => unitRe.test(path.basename(f)) && !e2eRe.test(path.basename(f)))
+      )
+    ),
+  ];
+  const e2eFiles = [
+    ...new Set(e2eDirs.flatMap((d) => collectFiles(d, /.*/).filter((f) => e2eRe.test(path.basename(f))))),
+  ];
+  return { unitFiles, e2eFiles, allTestFiles: [...new Set([...unitFiles, ...e2eFiles])] };
+}
+
 // --- Stage 2: sdd ---
 function checkSdd(config) {
   const sliceDirRel = config.boundary?.sliceDir;
@@ -336,8 +362,6 @@ function checkSdd(config) {
   const sdd = config.sdd ?? {};
   const specName = sdd.specFileName ?? "SPEC.md";
   const maxLines = sdd.maxSpecLines ?? 50;
-  const unitRe = new RegExp(sdd.unitTestRegex ?? "\\.(test|spec)\\.(ts|tsx|js|jsx)$");
-  const e2eRe = new RegExp(sdd.e2eTestRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
   const e2eExemptSlices = new Set(Array.isArray(sdd.e2eExemptSlices) ? sdd.e2eExemptSlices : []);
   const productSpecRel = sdd.productSpecPath ?? "docs/PRODUCT_SPEC.md";
   const checkProductSpec = isConfigured(productSpecRel);
@@ -366,6 +390,8 @@ function checkSdd(config) {
   }
 
   const normSliceDir = normalizeRelPath(sliceDirRel);
+  const unitHintDir = isConfigured(sdd.unitTestDir) ? `${normalizeRelPath(sdd.unitTestDir)}/<slice>` : null;
+  const e2eHintDir = isConfigured(sdd.e2eTestDir) ? `${normalizeRelPath(sdd.e2eTestDir)}/<slice>` : null;
   for (const sliceName of sliceNames) {
     const dirAbs = path.join(sliceAbs, sliceName);
     const relDir = `${normSliceDir}/${sliceName}`;
@@ -386,20 +412,20 @@ function checkSdd(config) {
       }
     }
 
-    const allFiles = collectFiles(dirAbs, /.*/);
-    const hasUnit = allFiles.some((f) => unitRe.test(path.basename(f)) && !e2eRe.test(path.basename(f)));
-    const hasE2e = allFiles.some((f) => e2eRe.test(path.basename(f)));
+    const { unitFiles, e2eFiles } = collectSliceTests(dirAbs, sliceName, sdd);
 
-    if (sdd.requireUnitTest !== false && !hasUnit) {
+    if (sdd.requireUnitTest !== false && unitFiles.length === 0) {
+      const targetHint = unitHintDir ? `${relDir} または ${unitHintDir.replace("<slice>", sliceName)}` : relDir;
       violations.push({
         msg: `${relDir} に単体/結合テストがありません`,
-        fix: `${relDir}/${specName} の受け入れ基準に基づき単体/結合テストを追加してください`,
+        fix: `${relDir}/${specName} の受け入れ基準に基づき ${targetHint} へ単体/結合テストを追加してください`,
       });
     }
-    if (sdd.requireE2eTest !== false && !e2eExemptSlices.has(sliceName) && !hasE2e) {
+    if (sdd.requireE2eTest !== false && !e2eExemptSlices.has(sliceName) && e2eFiles.length === 0) {
+      const targetHint = e2eHintDir ? `${relDir} または ${e2eHintDir.replace("<slice>", sliceName)}` : relDir;
       violations.push({
         msg: `${relDir} に実ブラウザE2Eテストがありません`,
-        fix: `${relDir}/${specName} の主要導線・異常系を検証する E2E テストを追加してください（UIを持たない純粋ドメイン/API専用スライスのみ harness.config.json の sdd.e2eExemptSlices へ明示登録可）`,
+        fix: `${relDir}/${specName} の主要導線・異常系を検証する E2E テストを ${targetHint} へ追加してください（UIを持たない純粋ドメイン/API専用スライスのみ harness.config.json の sdd.e2eExemptSlices へ明示登録可）`,
       });
     }
   }
@@ -440,9 +466,6 @@ function checkTrace(config) {
 
   const sdd = config.sdd ?? {};
   const specName = sdd.specFileName ?? "SPEC.md";
-  const unitRe = new RegExp(sdd.unitTestRegex ?? "\\.(test|spec)\\.(ts|tsx|js|jsx)$");
-  const e2eRe = new RegExp(sdd.e2eTestRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
-  const isTestFileName = (name) => unitRe.test(name) || e2eRe.test(name);
 
   const violations = [];
 
@@ -462,7 +485,7 @@ function checkTrace(config) {
 
     /** @type {Set<string>} */
     const coveredAc = new Set();
-    const sliceTests = collectFiles(slice.absDir, /.*/).filter((f) => isTestFileName(path.basename(f)));
+    const { allTestFiles: sliceTests } = collectSliceTests(slice.absDir, slice.name, sdd);
 
     for (const testAbs of sliceTests) {
       const relFile = toPosix(path.relative(ROOT, testAbs));

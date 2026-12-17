@@ -116,10 +116,22 @@ function getConfiguredTriggerPaths(config) {
 
 const matchesPathPrefix = (file, normPath) => file === normPath || file.startsWith(`${normPath}/`);
 
+function getSliceRoots(config) {
+  const roots = [];
+  for (const dir of [config.boundary?.sliceDir, config.sdd?.unitTestDir, config.sdd?.e2eTestDir]) {
+    if (isConfigured(dir)) {
+      const norm = normalizeRelPath(dir);
+      if (norm && !roots.includes(norm)) roots.push(norm);
+    }
+  }
+  return roots;
+}
+
 function classifyChanges(changedFiles, config) {
   const b = config.boundary ?? {};
   const sliceNorm = isConfigured(b.sliceDir) ? normalizeRelPath(b.sliceDir) : null;
   const slicePrefix = sliceNorm ? `${sliceNorm}/` : null;
+  const sliceRootPrefixes = getSliceRoots(config).map((d) => `${d}/`);
   const fullTriggerDirs = [
     b.sharedDir,
     b.sharedUiDir,
@@ -158,13 +170,17 @@ function classifyChanges(changedFiles, config) {
       fullReasons.push(file);
     }
 
-    if (slicePrefix && file.startsWith(slicePrefix)) {
-      const seg = file.slice(slicePrefix.length).split("/")[0];
-      if (seg && !seg.startsWith(".") && !seg.startsWith("_")) {
-        const sliceAbs = path.join(ROOT, slicePrefix, seg);
-        if (fs.existsSync(sliceAbs) && fs.statSync(sliceAbs).isDirectory()) {
-          sliceSet.add(seg);
+    if (slicePrefix) {
+      for (const prefix of sliceRootPrefixes) {
+        if (!file.startsWith(prefix)) continue;
+        const seg = file.slice(prefix.length).split("/")[0];
+        if (seg && !seg.startsWith(".") && !seg.startsWith("_")) {
+          const sliceAbs = path.join(ROOT, slicePrefix, seg);
+          if (fs.existsSync(sliceAbs) && fs.statSync(sliceAbs).isDirectory()) {
+            sliceSet.add(seg);
+          }
         }
+        break;
       }
     }
   }
@@ -219,14 +235,19 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
       file.startsWith(".ai-rules/") ||
       file.startsWith(".github/") ||
       file.startsWith("scripts/");
+    const sliceRootPrefixes = getSliceRoots(config).map((d) => `${d}/`);
     const isExistingTestEdit =
       modifiedTracked.has(file) &&
       (unitRe.test(base) || e2eRe.test(base)) &&
       (() => {
         if (changedSet.has(productSpec)) return false;
-        if (slicePrefix && file.startsWith(slicePrefix)) {
-          const seg = file.slice(slicePrefix.length).split("/")[0];
-          if (seg && changedSet.has(`${slicePrefix}${seg}/${specName}`)) return false;
+        if (slicePrefix) {
+          for (const prefix of sliceRootPrefixes) {
+            if (!file.startsWith(prefix)) continue;
+            const seg = file.slice(prefix.length).split("/")[0];
+            if (seg && changedSet.has(`${slicePrefix}${seg}/${specName}`)) return false;
+            break;
+          }
         }
         return true;
       })();

@@ -22,8 +22,8 @@
   - ディレクトリ・境界・言語ネイティブ強制機構（スライス配置先、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ。境界分離や静的品質は正規表現スクリプトを増やさず**採用言語のネイティブ機構・Linter**を第一選択とする）
   - 認可・テナント境界ガード（単一ユーザー／認証なしアプリでは `該当なし`。RBAC・認証必須・マルチテナントの業務アプリでは「サーバー入口での認可/テナントコンテキスト強制ラッパー」と、未適用ハンドラや `tenantId` 条件漏れを機械検知する言語ネイティブ検査または `scripts/project-checks/*`〔`customChecks`〕を初期構築対象に含める）
   - Web標準・デザイン・UIガードレール（`DESIGN.md` のデザイン方針〔特段の指定がなければアプリの性格に合う方向性を1案提案して確定。ユーザーが既存の `DESIGN.md` リファレンスを指定・配置した場合は構造とリズムを活かしつつブランド模倣にならないよう色・文言を自アプリ向けに調整して採用〕、Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、Web標準ガイド／監査ツール〔推奨デフォルト: `modern-web-guidance` の実装前 `search`/`retrieve` 参照を主とし、CLI の `legacy-scan`（スクリプト例: `audit:modern-web`）は CSS/JS 補助監査。オフライン環境ではキャッシュ優先・CI 実行を検討し、閉域・不要時は `該当なし` / `null`〕、可視コントロールの生HTML要素禁止・トークン強制 Linter または `project-checks`〔`<input type="hidden">` 等の非可視要素は除外〕、外部アセット／CDN 許可ポリシー〔本番CSP・サプライチェーン方針に合わせ「外部CDN禁止・ローカル同梱のみ」等を明記〕）
-  - テスト・E2E構成（単体/実DB結合・実ブラウザE2Eツール、採用スタックのテスト命名に合わせる `sdd.unitTestRegex` / `sdd.e2eTestRegex`、テスト衛生〔`.only`/`.skip`/固定待機禁止はテストランナー設定や Linter で強制〕、E2E共通監視ヘルパー、`sdd.e2eExemptSlices`、仕様⇔テストID双方向トレース `trace.enabled`〔複雑な業務ルール・中規模開発では `true` 推奨、軽量小規模では `false`〕、テスト用DB分離／並列度）
-  - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む。クロスプラットフォーム互換性のため `FOO=1 cmd` 等の POSIX 固有構文は避ける〕、および `verify:full` 昇格と Review Surface へ連動させる `verify.fullTriggerPaths`〔**依存マニフェスト・lockfile・主要設定ファイル・コード系マイグレーション（ORM等）を必ず登録**。ファイルまたはディレクトリの前方一致パス指定・glob非対応〕）
+  - テスト・E2E構成（単体/実DB結合・実ブラウザE2Eツール、採用スタックのテスト命名に合わせる `sdd.unitTestRegex` / `sdd.e2eTestRegex`〔テストを実装と別ルートへ分離するエコシステムでは任意の `sdd.unitTestDir` / `sdd.e2eTestDir`（例: `"test/features"`）も指定可〕、テスト衛生〔`.only`/`.skip`/固定待機禁止はテストランナー設定や Linter で強制〕、E2E共通監視ヘルパー、`sdd.e2eExemptSlices`、仕様⇔テストID双方向トレース `trace.enabled`〔複雑な業務ルール・中規模開発では `true` 推奨、軽量小規模では `false`〕、テスト用DB分離／並列度）
+  - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む。重いビルドを伴う構成では E2E の前に独立した `build` ステップを置いて二重ビルドを避ける。クロスプラットフォーム互換性のため `FOO=1 cmd` 等の POSIX 固有構文は避ける〕、および `verify:full` 昇格と Review Surface へ連動させる `verify.fullTriggerPaths`〔**依存マニフェスト・lockfile・主要設定ファイル・コード系マイグレーション（ORM等）を必ず登録**。ファイルまたはディレクトリの前方一致パス指定・glob非対応〕）
   - CI設定・エージェント入口（Nodeバージョン・対象言語ツールチェーン、マニフェスト、インストール・E2Eブラウザ導入・`verify:full`・失敗時アーティファクト、`AGENTS.md` を自動読み込みしないエージェント使用時の入口ファイル〔例: `CLAUDE.md`〕要否）
 
 ---
@@ -59,7 +59,7 @@ Project Configuration はロックされていないため、人間から「設�
    - **状態独立と並列耐性:** テスト間で状態（DB・クライアントストレージ等）を独立させる。SQLite 等の単一ファイル DB を共有する構成では、件数アサーション等の並列競合を防ぐため **初期設定を `workers: 1` とするかテストごとの DB 分離**を徹底する。
    - **開発環境との非干渉:** 開発サーバと衝突せず再現性高く配信できる実行環境（ビルド済み配信や別ポート等）を設定し、起動待機には `GET /healthz` を利用する。テストDB初期化・シード・専用ポート・非同期ジョブのインライン化等をまとめた起動ラッパー（例: `bin/e2e-server` / `scripts/start-e2e-server.mjs`）を 1 ファイル置くとクロスプラットフォームで安定する。
    - **初期スモークE2E:** アプリシェル（主要ランドマーク・可視コントロール操作・Desktop/Mobile 横はみ出し・`@axe-core/playwright` 監査）に加え、基礎セキュリティヘッダ（`X-Content-Type-Options: nosniff`・`X-Frame-Options` または CSP `frame-ancestors`、認証あり時は Cookie の `HttpOnly` / `SameSite`）を検証する。
-5. **最終同期と初回検証:** `README.md` の起動・検証コマンドを実コマンドへ同期する。立ち上げ中に踏んだ再現性ある罠があれば `.ai-rules/20-project-mutable.md` へ記録して `node scripts/sync-ai-rules.mjs` を実行し、`node scripts/verify-full.mjs` の通過を確認する。
+5. **最終同期と初回検証:** `README.md` の起動・検証コマンドを実コマンドへ同期する。立ち上げ中に踏んだ再現性ある罠があれば `.ai-rules/20-project-mutable.md` へ記録して `node scripts/sync-ai-rules.mjs` を実行する。初回は先に `harness → static → unit` を通して切り分けてから、最後に `node scripts/verify-full.mjs` の全通過を確認する。
 
 ---
 

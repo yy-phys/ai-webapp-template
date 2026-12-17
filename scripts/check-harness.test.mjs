@@ -555,3 +555,68 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
     }
   }
 });
+
+test("sdd, trace, and verify-task: support separated unitTestDir/e2eTestDir and ignore dot-prefixed dirs", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify({
+      ...baseConfig({
+        boundary: { sliceDir: "lib/features", publicApiFiles: ["feature.dart"] },
+        sdd: {
+          unitTestDir: "test/features",
+          e2eTestDir: "e2e/features",
+          unitTestRegex: "_test\\.dart$",
+          e2eTestRegex: "\\.e2e\\.ts$",
+        },
+        verify: {
+          fullTriggerPaths: [],
+          task: [
+            {
+              name: "unit",
+              cmd: `${process.execPath} -e "console.log('RUN:unit:{slice}')"`,
+              cmdWhenNoSlice: `${process.execPath} -e "console.log('RUN:unit:all')"`,
+            },
+          ],
+          full: [{ name: "full", cmd: `${process.execPath} -e "console.log('RUN:full')"` }],
+        },
+      }),
+      trace: { enabled: true },
+    }),
+    "docs/PRODUCT_SPEC.md": "# Product\n- rules\n",
+    "lib/features/player/SPEC.md": "# Player\n- [ ] AC-01: move\n- [ ] AC-02: render\n",
+    "lib/features/player/feature.dart": "void move() {}\n",
+    // Dot-prefixed cache dir containing a fake test must be ignored automatically
+    "lib/features/player/.dart_tool/fake_test.dart": "// AC-99 should be ignored\n",
+    "test/features/player/player_test.dart": "// AC-01\nvoid main() {}\n",
+    "e2e/features/player/player.e2e.ts": 'test("AC-02", async () => {});\n',
+  });
+  try {
+    // 1. sdd and trace find separated tests and ignore .dart_tool
+    const harnessRes = runNode(CHECK_HARNESS, dir, ["--only=sdd,trace"]);
+    assert.equal(harnessRes.status, 0, harnessRes.stderr);
+
+    // 2. verify-task --changed detects slice from test/features/player edit and treats synced SPEC edit properly
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    assert.equal(git(["add", "-A"]).status, 0);
+    assert.equal(git(["commit", "-m", "init"]).status, 0);
+
+    // Spec-less edit to separated test triggers Oracle Drift warning + runs unit:player
+    fs.appendFileSync(path.join(dir, "test/features/player/player_test.dart"), "// tweak\n", "utf8");
+    const driftRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(driftRes.status, 0, driftRes.stderr);
+    assert.match(driftRes.stdout, /^RUN:unit:player$/m);
+    assert.match(driftRes.stdout, /仕様未変更の既存テスト変更 \(1\): \[要確認\] test\/features\/player\/player_test\.dart/);
+
+    // Editing SPEC.md together clears the Oracle Drift warning
+    fs.appendFileSync(path.join(dir, "lib/features/player/SPEC.md"), "- [ ] AC-03: jump\n", "utf8");
+    const syncedRes = runNode(VERIFY_TASK, dir, ["--review-surface"]);
+    assert.equal(syncedRes.status, 0, syncedRes.stderr);
+    assert.match(syncedRes.stdout, /仕様未変更の既存テスト変更 \(0\): なし/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

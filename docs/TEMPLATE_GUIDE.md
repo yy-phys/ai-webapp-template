@@ -49,8 +49,8 @@
 
 ### 機械検証する項目（`scripts/check-harness.mjs`）
 1. **`rules`:** 未初期化マーカー・プレースホルダ残存、`BOOTSTRAP.md` 残存、`20-project-mutable.md` 行数上限、`AGENTS.md` 同期一致
-2. **`sdd`:** `docs/PRODUCT_SPEC.md` 存在・非空、各スライスの `SPEC.md` 存在・行数上限、単体/結合テスト存在・E2Eテスト存在（`unitTestRegex` / `e2eTestRegex` は設定駆動、`e2eExemptSlices` でUIなしスライスのみ除外可）
-3. **`trace`（`trace: true` または `trace.enabled: true` 時のみ実行）:** 各スライス `SPEC.md` の受け入れ基準（`AC-01`...）とスライス内テストファイルに出現する ID の純粋な 1対1 双方向突合（言語構文分岐なし。スキップ禁止はテストランナー／Linter で強制）
+2. **`sdd`:** `docs/PRODUCT_SPEC.md` 存在・非空、各スライスの `SPEC.md` 存在・行数上限、単体/結合テスト存在・E2Eテスト存在（`unitTestRegex` / `e2eTestRegex` は設定駆動。テストを別ルートへ分離するエコシステムでは `sdd.unitTestDir` / `sdd.e2eTestDir` で `<dir>/<slice>` のミラー配置も探索可、`e2eExemptSlices` でUIなしスライスのみ除外可）
+3. **`trace`（`trace: true` または `trace.enabled: true` 時のみ実行）:** 各スライス `SPEC.md` の受け入れ基準（`AC-01`...）とスライス内（および `sdd.unitTestDir` / `sdd.e2eTestDir` 配下）テストファイルに出現する ID の純粋な 1対1 双方向突合（言語構文分岐なし。スキップ禁止はテストランナー／Linter で強制）
 4. **`migration-safety`:** マイグレーションSQL（`migrations/` 等、未作成時は `[SKIP]`）における破壊的DDL（`DROP TABLE`・`DROP COLUMN`・`TRUNCATE`）および後方互換性のない `ALTER TABLE ... ADD COLUMN ... NOT NULL`（`DEFAULT` 未指定）を Fail-Closed でブロック（人間承認済み例外のみ `-- harness-allow: <5文字以上の理由>` で許可）。コード系 ORM マイグレーション採用時は、言語ネイティブ機構または `scripts/project-checks/*` で補完する。
 5. **`custom`（現場拡張 Fail-Closed スロット）:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。テンプレート・CSSトークン・認可ラッパー等の固有チェックを最小の単体テスト付きで運用する。
 
@@ -62,7 +62,7 @@
 
 ## 4. 検証ランナー（`verify:task` / `verify:full`）の仕組み
 
-パッケージマネージャの多重ネストによるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。序盤（〜5スライス前後）は `verify:full` 自体が高速なため全件検証中心で安全に回し、スライス数が増えてから `verify:task <slice>` / `--changed` による差分検証ループが真価を発揮します。言語・FW 固有の依存マニフェスト・lockfile・主要設定ファイル・コード系マイグレーションは `verify.fullTriggerPaths` に登録しておくと、`verify:full` 昇格と `Review Surface` の両方に自動連動します。中規模時にナビ追加等で共有レイアウト編集による `verify:full` 昇格が頻発する場合は、ナビ項目を設定配列／レジストリ駆動にすると高速ループを維持しやすくなります。また `modern-web-guidance` の `legacy-scan` を `verify:full` へ組み込む場合は、オフライン環境で止まらないようキャッシュ優先・CI 実行を検討してください（実装前の `search` / `retrieve` 参照を主とし、`legacy-scan` は CSS/JS 補助監査と位置づけます）。各ステップは Node.js の `shell: true`（Windows では `cmd.exe`）経由で実行されるため、クロスプラットフォーム互換性を保つ場合は `NODE_ENV=test ...` 等の POSIX 固有構文を避けてください。
+パッケージマネージャの多重ネストによるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。重いビルドを伴う構成では `e2e-slice` / `e2e-smoke` の前に独立した `build` ステップを置くと二重ビルドを避けられます。序盤（〜5スライス前後）は `verify:full` 自体が高速なため全件検証中心で安全に回し、スライス数が増えてから `verify:task <slice>` / `--changed` による差分検証ループが真価を発揮します。言語・FW 固有の依存マニフェスト・lockfile・主要設定ファイル・コード系マイグレーションは `verify.fullTriggerPaths` に登録しておくと、`verify:full` 昇格と `Review Surface` の両方に自動連動します。中規模時にナビ追加等で共有レイアウト編集による `verify:full` 昇格が頻発する場合は、ナビ項目を設定配列／レジストリ駆動にすると高速ループを維持しやすくなります。また `modern-web-guidance` の `legacy-scan` を `verify:full` へ組み込む場合は、オフライン環境で止まらないようキャッシュ優先・CI 実行を検討してください（実装前の `search` / `retrieve` 参照を主とし、`legacy-scan` は CSS/JS 補助監査と位置づけます）。各ステップは Node.js の `shell: true`（Windows では `cmd.exe`）経由で実行されるため、クロスプラットフォーム互換性を保つ場合は `NODE_ENV=test ...` 等の POSIX 固有構文を避けてください。
 
 ```bash
 # 変更差分から自動判定（共有領域・認証・DBスキーマ/マイグレーション・.ai-rules・主要マニフェスト/設定・verify.fullTriggerPaths 変更時は自動で verify:full へ昇格）
